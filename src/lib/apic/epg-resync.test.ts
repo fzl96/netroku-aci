@@ -51,6 +51,36 @@ beforeEach(async () => {
 })
 const now = new Date('2026-10-20T00:00:00Z')
 describe('relational EPG refresh', () => {
+  it('keeps unchanged BD and EPG row versions while advancing both sync timestamps', async () => {
+    const writer = inventoryTestWriter(db)
+    const bd = bdFixture()
+    const epg = makeEpg()
+    const versions = async () =>
+      (
+        await db.query(`
+        SELECT id, xmin::text FROM bd_snapshot
+        UNION ALL SELECT id, xmin::text FROM epg_snapshot
+        UNION ALL SELECT id, xmin::text FROM epg_path_binding
+        UNION ALL SELECT id, xmin::text FROM bd_epg_relation
+        ORDER BY id
+      `)
+      ).rows
+
+    await executeBdResyncWrites(writer, 'h1', [bd], now)
+    await executeEpgResyncWrites(writer, 'h1', [epg], now)
+    const before = await versions()
+    expect(before).toHaveLength(4)
+
+    const refreshedAt = new Date('2026-10-21T00:00:00Z')
+    await executeEpgResyncWrites(writer, 'h1', [epg], refreshedAt)
+    await executeBdResyncWrites(writer, 'h1', [bd], refreshedAt)
+    expect(await versions()).toEqual(before)
+    expect(
+      (await db.query(`SELECT "lastBdSyncAt", "lastEpgSyncAt" FROM apic_host WHERE id = 'h1'`))
+        .rows,
+    ).toEqual([{ lastBdSyncAt: refreshedAt, lastEpgSyncAt: refreshedAt }])
+  })
+
   it('attaches BD-discovered identities, preserves snapshot/binding IDs and handles either refresh order', async () => {
     const writer = inventoryTestWriter(db)
     const row = makeEpg()

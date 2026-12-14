@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test'
+import type { Prisma } from '@prisma/client'
 import {
   parseFabricNodeRows,
   parseTopSystemRows,
@@ -234,12 +235,14 @@ describe('executeNodeResyncWrites', () => {
   it('runs node/component upserts, present marking, status sample, and host stamp in one transaction', async () => {
     const calls: string[] = []
     let inTransaction = false
+    const executeRaw = async (query: Prisma.Sql) => {
+      expect(inTransaction).toBe(true)
+      expect(query.text).toContain('ON CONFLICT')
+      const target = query.text.includes('INSERT INTO "node_snapshot"') ? 'node' : 'component'
+      calls.push(`${target}:upsert`)
+      return 1
+    }
     const nodeSnapshot = {
-      upsert: async () => {
-        expect(inTransaction).toBe(true)
-        calls.push('node:upsert')
-        return {}
-      },
       updateMany: async () => {
         expect(inTransaction).toBe(true)
         calls.push('node:updateMany')
@@ -247,11 +250,6 @@ describe('executeNodeResyncWrites', () => {
       },
     }
     const hardwareComponent = {
-      upsert: async () => {
-        expect(inTransaction).toBe(true)
-        calls.push('component:upsert')
-        return {}
-      },
       updateMany: async () => {
         expect(inTransaction).toBe(true)
         calls.push('component:updateMany')
@@ -275,6 +273,7 @@ describe('executeNodeResyncWrites', () => {
     const db = {
       $transaction: async <T>(
         fn: (tx: {
+          $executeRaw: typeof executeRaw
           nodeSnapshot: typeof nodeSnapshot
           hardwareComponent: typeof hardwareComponent
           nodeStatusSample: typeof nodeStatusSample
@@ -285,7 +284,13 @@ describe('executeNodeResyncWrites', () => {
         expect(options).toEqual({ timeout: 30000 })
         calls.push('transaction:start')
         inTransaction = true
-        const result = await fn({ nodeSnapshot, hardwareComponent, nodeStatusSample, apicHost })
+        const result = await fn({
+          $executeRaw: executeRaw,
+          nodeSnapshot,
+          hardwareComponent,
+          nodeStatusSample,
+          apicHost,
+        })
         inTransaction = false
         calls.push('transaction:end')
         return result

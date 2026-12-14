@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+import { Prisma } from '@prisma/client'
 import { apicFetch, apicLogin } from './client'
 import { prisma } from '@/lib/prisma'
 
@@ -227,17 +229,14 @@ export async function fetchInterfacesFromApic(
   return parseInterfaceRows(data.imdata ?? [])
 }
 
-const INTERFACES_CHUNK_SIZE = 100
+const INTERFACES_CHUNK_SIZE = 1_000
 const INTERFACES_TRANSACTION_TIMEOUT_MS = 30_000
 
-type InterfaceSnapshotDelegate = Pick<typeof prisma.interfaceSnapshot, 'upsert' | 'count'>
-type InterfaceSampleDelegate = Pick<typeof prisma.interfaceSample, 'findMany' | 'create'>
-type ApicHostDelegate = Pick<typeof prisma.apicHost, 'update'>
-
 interface InterfaceMutationClient {
-  interfaceSnapshot: InterfaceSnapshotDelegate
-  interfaceSample: InterfaceSampleDelegate
-  apicHost: ApicHostDelegate
+  $queryRaw: Prisma.TransactionClient['$queryRaw']
+  interfaceSnapshot: Pick<Prisma.TransactionClient['interfaceSnapshot'], 'count'>
+  interfaceSample: Pick<Prisma.TransactionClient['interfaceSample'], 'createMany'>
+  apicHost: Pick<Prisma.TransactionClient['apicHost'], 'update'>
 }
 
 export interface InterfaceWriteClient {
@@ -256,8 +255,7 @@ export interface ResyncInterfacesArgs {
 
 /**
  * Fetch interface counters from APIC and persist them for one host.
- * Phase 1 upserts InterfaceSnapshot rows, phase 2 loads the latest prior sample
- * per interface, phase 3 inserts new samples with computed deltas.
+ * Writes the current snapshots and a sample per interface in one transaction.
  * Returns the number of unique interfaces synced and the host's total snapshot count.
  */
 export async function resyncInterfaces(
@@ -272,161 +270,143 @@ export async function resyncInterfaces(
   for (const row of rows) deduped.set(row.dn, row)
   const uniqueRows = Array.from(deduped.values()).filter((r) => r.dn)
 
-  const now = new Date()
-
-  const { total } = await executeInterfaceResyncWrites(prisma, apicHostId, uniqueRows, now)
+  const { total } = await executeInterfaceResyncWrites(prisma, apicHostId, uniqueRows)
 
   return { synced: uniqueRows.length, total }
+}
+
+type InterfaceBaseline = {
+  id: string
+  dn: string
+  rxBytes: bigint | null
+  rxErrors: bigint | null
+  rxDiscards: bigint | null
+  rxCrcErrors: bigint | null
+  rxAlignErrors: bigint | null
+  txBytes: bigint | null
+  txErrors: bigint | null
+  txDiscards: bigint | null
+}
+
+async function upsertInterfaceSnapshots(
+  tx: InterfaceMutationClient,
+  apicHostId: string,
+  rows: ApicInterfaceRow[],
+  sampledAt: Date,
+): Promise<InterfaceBaseline[]> {
+  const payload = JSON.stringify(
+    rows.map((row) => ({
+      id: randomUUID(),
+      dn: row.dn,
+      node: row.node,
+      ifName: row.ifName,
+      usage: row.usage,
+      adminSt: row.adminSt,
+      operSt: row.operSt,
+      operSpeed: row.operSpeed,
+      description: row.description,
+      guiCiscoEID: row.guiCiscoEID,
+      guiCiscoPID: row.guiCiscoPID,
+      guiSN: row.guiSN,
+      lastLinkStChg: row.lastLinkStChg,
+    })),
+  )
+
+  return tx.$queryRaw<InterfaceBaseline[]>(Prisma.sql`
+    WITH upserted AS (
+      INSERT INTO interface_snapshot (
+        id, "apicHostId", dn, node, "ifName", usage, "adminSt", "operSt", "operSpeed", description,
+        "guiCiscoEID", "guiCiscoPID", "guiSN", "lastLinkStChg", "firstSeenAt", "lastSeenAt"
+      )
+      SELECT incoming.id, ${apicHostId}, incoming.dn, incoming.node, incoming."ifName", incoming.usage,
+        incoming."adminSt", incoming."operSt", incoming."operSpeed", incoming.description,
+        incoming."guiCiscoEID", incoming."guiCiscoPID", incoming."guiSN", incoming."lastLinkStChg",
+        ${sampledAt}, ${sampledAt}
+      FROM jsonb_to_recordset(${payload}::jsonb) AS incoming (
+        id text, dn text, node text, "ifName" text, usage text, "adminSt" text,
+        "operSt" text, "operSpeed" text, description text, "guiCiscoEID" text, "guiCiscoPID" text,
+        "guiSN" text, "lastLinkStChg" timestamp
+      )
+      ON CONFLICT ("apicHostId", dn) DO UPDATE SET
+        node = EXCLUDED.node, "ifName" = EXCLUDED."ifName", usage = EXCLUDED.usage,
+        "adminSt" = EXCLUDED."adminSt", "operSt" = EXCLUDED."operSt", "operSpeed" = EXCLUDED."operSpeed",
+        description = EXCLUDED.description, "guiCiscoEID" = EXCLUDED."guiCiscoEID",
+        "guiCiscoPID" = EXCLUDED."guiCiscoPID", "guiSN" = EXCLUDED."guiSN",
+        "lastLinkStChg" = EXCLUDED."lastLinkStChg", "lastSeenAt" = EXCLUDED."lastSeenAt"
+      RETURNING id, dn
+    )
+    SELECT upserted.id, upserted.dn, previous.*
+    FROM upserted
+    LEFT JOIN LATERAL (
+      SELECT sample."rxBytes", sample."rxErrors", sample."rxDiscards", sample."rxCrcErrors",
+        sample."rxAlignErrors", sample."txBytes", sample."txErrors", sample."txDiscards"
+      FROM interface_sample AS sample
+      WHERE sample."interfaceId" = upserted.id
+      ORDER BY sample."sampledAt" DESC
+      LIMIT 1
+    ) AS previous ON TRUE
+  `)
 }
 
 export async function executeInterfaceResyncWrites(
   db: InterfaceWriteClient,
   apicHostId: string,
   uniqueRows: ApicInterfaceRow[],
-  now: Date,
+  now?: Date,
 ): Promise<{ total: number }> {
   return db.$transaction(
     async (tx) => {
-      const snapshotIds = new Map<string, string>()
+      // Serialize writes per host so each batch sees the previous committed samples.
+      await tx.$queryRaw(Prisma.sql`
+        SELECT id FROM apic_host WHERE id = ${apicHostId} FOR NO KEY UPDATE
+      `)
+      const sampledAt = now ?? new Date()
 
-      for (let i = 0; i < uniqueRows.length; i += INTERFACES_CHUNK_SIZE) {
-        const chunk = uniqueRows.slice(i, i + INTERFACES_CHUNK_SIZE)
-        const upserted = await Promise.all(
-          chunk.map((row) =>
-            tx.interfaceSnapshot.upsert({
-              where: { apicHostId_dn: { apicHostId, dn: row.dn } },
-              update: {
-                node: row.node,
-                ifName: row.ifName,
-                usage: row.usage,
-                adminSt: row.adminSt,
-                operSt: row.operSt,
-                operSpeed: row.operSpeed,
-                guiCiscoEID: row.guiCiscoEID,
-                guiCiscoPID: row.guiCiscoPID,
-                guiSN: row.guiSN,
-                description: row.description,
-                lastLinkStChg: row.lastLinkStChg,
-                lastSeenAt: now,
-              },
-              create: {
-                apicHostId,
-                dn: row.dn,
-                node: row.node,
-                ifName: row.ifName,
-                usage: row.usage,
-                adminSt: row.adminSt,
-                operSt: row.operSt,
-                operSpeed: row.operSpeed,
-                guiCiscoEID: row.guiCiscoEID,
-                guiCiscoPID: row.guiCiscoPID,
-                guiSN: row.guiSN,
-                description: row.description,
-                lastLinkStChg: row.lastLinkStChg,
-                firstSeenAt: now,
-                lastSeenAt: now,
-              },
-              select: { id: true, dn: true },
-            }),
-          ),
-        )
-        for (const r of upserted) snapshotIds.set(r.dn, r.id)
-      }
+      for (let offset = 0; offset < uniqueRows.length; offset += INTERFACES_CHUNK_SIZE) {
+        const batch = uniqueRows.slice(offset, offset + INTERFACES_CHUNK_SIZE)
+        const baselines = await upsertInterfaceSnapshots(tx, apicHostId, batch, sampledAt)
+        const byDn = new Map(baselines.map((baseline) => [baseline.dn, baseline]))
 
-      const ids = Array.from(snapshotIds.values())
-      const previousByInterface = new Map<
-        string,
-        {
-          rxBytes: bigint
-          rxErrors: bigint
-          rxDiscards: bigint
-          rxCrcErrors: bigint
-          rxAlignErrors: bigint
-          txBytes: bigint
-          txErrors: bigint
-          txDiscards: bigint
-        }
-      >()
-
-      if (ids.length > 0) {
-        for (let i = 0; i < ids.length; i += 500) {
-          const idChunk = ids.slice(i, i + 500)
-          const previous = await tx.interfaceSample.findMany({
-            where: { interfaceId: { in: idChunk } },
-            orderBy: { sampledAt: 'desc' },
-            select: {
-              interfaceId: true,
-              rxBytes: true,
-              rxErrors: true,
-              rxDiscards: true,
-              rxCrcErrors: true,
-              rxAlignErrors: true,
-              txBytes: true,
-              txErrors: true,
-              txDiscards: true,
-            },
-          })
-          for (const row of previous) {
-            if (previousByInterface.has(row.interfaceId)) continue
-            previousByInterface.set(row.interfaceId, {
+        await tx.interfaceSample.createMany({
+          data: batch.map((row) => {
+            const previous = byDn.get(row.dn)!
+            return {
+              apicHostId,
+              interfaceId: previous.id,
+              sampledAt,
+              adminSt: row.adminSt,
+              operSt: row.operSt,
+              operSpeed: row.operSpeed,
+              guiCiscoEID: row.guiCiscoEID,
+              guiCiscoPID: row.guiCiscoPID,
+              guiSN: row.guiSN,
               rxBytes: row.rxBytes,
+              rxPkts: row.rxPkts,
               rxErrors: row.rxErrors,
               rxDiscards: row.rxDiscards,
               rxCrcErrors: row.rxCrcErrors,
               rxAlignErrors: row.rxAlignErrors,
               txBytes: row.txBytes,
+              txPkts: row.txPkts,
               txErrors: row.txErrors,
               txDiscards: row.txDiscards,
-            })
-          }
-        }
-      }
-
-      for (let i = 0; i < uniqueRows.length; i += INTERFACES_CHUNK_SIZE) {
-        const chunk = uniqueRows.slice(i, i + INTERFACES_CHUNK_SIZE)
-        await Promise.all(
-          chunk.map((row) => {
-            const interfaceId = snapshotIds.get(row.dn)!
-            const prev = previousByInterface.get(interfaceId) ?? null
-
-            return tx.interfaceSample.create({
-              data: {
-                apicHostId,
-                interfaceId,
-                sampledAt: now,
-                adminSt: row.adminSt,
-                operSt: row.operSt,
-                operSpeed: row.operSpeed,
-                guiCiscoEID: row.guiCiscoEID,
-                guiCiscoPID: row.guiCiscoPID,
-                guiSN: row.guiSN,
-                rxBytes: row.rxBytes,
-                rxPkts: row.rxPkts,
-                rxErrors: row.rxErrors,
-                rxDiscards: row.rxDiscards,
-                rxCrcErrors: row.rxCrcErrors,
-                rxAlignErrors: row.rxAlignErrors,
-                txBytes: row.txBytes,
-                txPkts: row.txPkts,
-                txErrors: row.txErrors,
-                txDiscards: row.txDiscards,
-                dRxBytes: computeDelta(row.rxBytes, prev?.rxBytes ?? null),
-                dRxErrors: computeDelta(row.rxErrors, prev?.rxErrors ?? null),
-                dRxDiscards: computeDelta(row.rxDiscards, prev?.rxDiscards ?? null),
-                dRxCrcErrors: computeDelta(row.rxCrcErrors, prev?.rxCrcErrors ?? null),
-                dRxAlignErrors: computeDelta(row.rxAlignErrors, prev?.rxAlignErrors ?? null),
-                dTxBytes: computeDelta(row.txBytes, prev?.txBytes ?? null),
-                dTxErrors: computeDelta(row.txErrors, prev?.txErrors ?? null),
-                dTxDiscards: computeDelta(row.txDiscards, prev?.txDiscards ?? null),
-              },
-            })
+              dRxBytes: computeDelta(row.rxBytes, previous.rxBytes),
+              dRxErrors: computeDelta(row.rxErrors, previous.rxErrors),
+              dRxDiscards: computeDelta(row.rxDiscards, previous.rxDiscards),
+              dRxCrcErrors: computeDelta(row.rxCrcErrors, previous.rxCrcErrors),
+              dRxAlignErrors: computeDelta(row.rxAlignErrors, previous.rxAlignErrors),
+              dTxBytes: computeDelta(row.txBytes, previous.txBytes),
+              dTxErrors: computeDelta(row.txErrors, previous.txErrors),
+              dTxDiscards: computeDelta(row.txDiscards, previous.txDiscards),
+            }
           }),
-        )
+        })
       }
 
       await tx.apicHost.update({
         where: { id: apicHostId },
-        data: { lastInterfaceSyncAt: now },
+        data: { lastInterfaceSyncAt: sampledAt },
+        select: { id: true },
       })
 
       const total = await tx.interfaceSnapshot.count({ where: { apicHostId } })

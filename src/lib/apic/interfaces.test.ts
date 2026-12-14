@@ -1,4 +1,8 @@
-import { describe, expect, it } from 'bun:test'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test'
+import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { PGlite, types } from '@electric-sql/pglite'
+import type { Prisma } from '@prisma/client'
 import {
   computeDelta,
   executeInterfaceResyncWrites,
@@ -266,133 +270,195 @@ describe('parseInterfaceRows', () => {
 })
 
 describe('executeInterfaceResyncWrites', () => {
-  it('runs snapshot upserts, previous-sample reads, sample inserts, host stamp, and total count in one transaction', async () => {
-    const calls: string[] = []
-    const snapshots: Array<{
-      create: Partial<ApicInterfaceRow>
-      update: Partial<ApicInterfaceRow>
-    }> = []
-    const samples: Array<Partial<ApicInterfaceRow> & { sampledAt: Date }> = []
-    let inTransaction = false
-    const interfaceSnapshot = {
-      upsert: async (args: (typeof snapshots)[number]) => {
-        snapshots.push(args)
-        expect(inTransaction).toBe(true)
-        calls.push('snapshot:upsert')
-        return { id: 'snapshot-1', dn: 'topology/pod-1/node-101/sys/phys-[eth1/1]' }
-      },
-      count: async () => {
-        expect(inTransaction).toBe(true)
-        calls.push('snapshot:count')
-        return 1
-      },
-    }
-    const interfaceSample = {
-      findMany: async () => {
-        expect(inTransaction).toBe(true)
-        calls.push('sample:findMany')
-        return []
-      },
-      create: async (args: { data: (typeof samples)[number] }) => {
-        samples.push(args.data)
-        expect(inTransaction).toBe(true)
-        calls.push('sample:create')
-        return {}
-      },
-    }
-    const apicHost = {
-      update: async () => {
-        expect(inTransaction).toBe(true)
-        calls.push('host')
-        return {}
-      },
-    }
-    const db = {
-      $transaction: async <T>(
-        fn: (tx: {
-          interfaceSnapshot: typeof interfaceSnapshot
-          interfaceSample: typeof interfaceSample
-          apicHost: typeof apicHost
-        }) => Promise<T>,
-        options?: { timeout?: number },
-      ) => {
-        expect(options).toEqual({ timeout: 30000 })
-        calls.push('transaction:start')
-        inTransaction = true
-        const result = await fn({ interfaceSnapshot, interfaceSample, apicHost })
-        inTransaction = false
-        calls.push('transaction:end')
-        return result
-      },
-    }
+  const db = new PGlite({ parsers: { [types.INT8]: BigInt } })
+  const hostId = 'host-1'
+  const firstSync = new Date('2026-06-19T00:00:00Z')
+  const secondSync = new Date('2026-06-20T00:00:00Z')
+  const thirdSync = new Date('2026-06-21T00:00:00Z')
+  const row: ApicInterfaceRow = {
+    dn: 'topology/pod-1/node-101/sys/phys-[eth1/1]',
+    node: '101',
+    ifName: 'eth1/1',
+    usage: '',
+    adminSt: 'up',
+    operSt: 'up',
+    operSpeed: '25G',
+    description: '',
+    guiCiscoEID: '10Gbase-SR-S',
+    guiCiscoPID: 'SFP-10G-SR-S',
+    guiSN: 'ACW274905XX',
+    lastLinkStChg: firstSync,
+    rxBytes: b(1),
+    rxPkts: b(1),
+    rxErrors: b(0),
+    rxDiscards: b(0),
+    rxCrcErrors: b(0),
+    rxAlignErrors: b(0),
+    txBytes: b(1),
+    txPkts: b(1),
+    txErrors: b(0),
+    txDiscards: b(0),
+  }
 
-    const row: ApicInterfaceRow = {
-      dn: 'topology/pod-1/node-101/sys/phys-[eth1/1]',
-      node: '101',
-      ifName: 'eth1/1',
-      usage: '',
-      adminSt: 'up',
-      operSt: 'up',
-      operSpeed: '25G',
-      description: '',
-      guiCiscoEID: '10Gbase-SR-S',
-      guiCiscoPID: 'SFP-10G-SR-S',
-      guiSN: 'ACW274905XX',
-      lastLinkStChg: null,
-      rxBytes: b(1),
-      rxPkts: b(1),
-      rxErrors: b(0),
-      rxDiscards: b(0),
-      rxCrcErrors: b(0),
-      rxAlignErrors: b(0),
-      txBytes: b(1),
-      txPkts: b(1),
-      txErrors: b(0),
-      txDiscards: b(0),
+  beforeAll(async () => {
+    for (const migration of ['20260619012552_init', '20260905133032_add_interface_transceiver']) {
+      await db.exec(
+        await readFile(
+          new URL(`../../../prisma/migrations/${migration}/migration.sql`, import.meta.url),
+          'utf8',
+        ),
+      )
     }
+    await db.exec(`
+      INSERT INTO apic_host (id, name, host, "updatedAt")
+      VALUES ('host-1', 'Fixture', 'fixture', now())
+    `)
+  }, 30_000)
 
-    const result = await executeInterfaceResyncWrites(
-      db as unknown as InterfaceWriteClient,
-      'host-1',
-      [row],
-      new Date('2026-06-19T00:00:00Z'),
+  beforeEach(async () => {
+    await db.exec(
+      'TRUNCATE interface_snapshot CASCADE; UPDATE apic_host SET "lastInterfaceSyncAt" = NULL',
     )
+  })
 
-    expect(result.total).toBe(1)
-    expect(calls).toEqual([
-      'transaction:start',
-      'snapshot:upsert',
-      'sample:findMany',
-      'sample:create',
-      'host',
-      'snapshot:count',
-      'transaction:end',
-    ])
+  afterAll(() => db.close())
+
+  function testWriter() {
+    const batchSizes: number[] = []
+    const sql: string[] = []
+    const writer = {
+      $transaction: async <T>(fn: (tx: unknown) => Promise<T>, options?: { timeout?: number }) => {
+        expect(options).toEqual({ timeout: 30_000 })
+        return db.transaction(async (tx) =>
+          fn({
+            $queryRaw: async (query: Prisma.Sql) => {
+              sql.push(query.text)
+              return (await tx.query(query.text, query.values)).rows
+            },
+            interfaceSample: {
+              createMany: async ({ data }: { data: Prisma.InterfaceSampleCreateManyInput[] }) => {
+                batchSizes.push(data.length)
+                const payload = JSON.stringify(
+                  data.map((sample) => ({ id: randomUUID(), ...sample })),
+                  (_, value) => (typeof value === 'bigint' ? value.toString() : value),
+                )
+                await tx.query(
+                  `
+                INSERT INTO interface_sample
+                SELECT * FROM jsonb_populate_recordset(NULL::interface_sample, $1::jsonb)
+              `,
+                  [payload],
+                )
+              },
+            },
+            apicHost: {
+              update: async (args: {
+                where: { id: string }
+                data: { lastInterfaceSyncAt: Date }
+              }) => {
+                await tx.query('UPDATE apic_host SET "lastInterfaceSyncAt" = $1 WHERE id = $2', [
+                  args.data.lastInterfaceSyncAt,
+                  args.where.id,
+                ])
+              },
+            },
+            interfaceSnapshot: {
+              count: async ({ where }: { where: { apicHostId: string } }) => {
+                const result = await tx.query<{ total: number }>(
+                  'SELECT count(*)::int AS total FROM interface_snapshot WHERE "apicHostId" = $1',
+                  [where.apicHostId],
+                )
+                return result.rows[0].total
+              },
+            },
+          }),
+        )
+      },
+    } as InterfaceWriteClient
+
+    return { writer, sql, batchSizes }
+  }
+
+  it('preserves snapshot identity and first-seen time, and computes deltas from the latest sample', async () => {
+    const { writer } = testWriter()
+    const identity = {
+      guiCiscoEID: row.guiCiscoEID,
+      guiCiscoPID: row.guiCiscoPID,
+      guiSN: row.guiSN,
+    }
+    await expect(executeInterfaceResyncWrites(writer, hostId, [row], firstSync)).resolves.toEqual({
+      total: 1,
+    })
+    const original = (await db.query('SELECT * FROM interface_snapshot')).rows[0]
+    expect(original).toMatchObject(identity)
 
     const replacement = {
       guiCiscoEID: '10Gbase-LR',
       guiCiscoPID: 'SFP-10G-LR',
       guiSN: 'NEW-SERIAL',
     }
+    await executeInterfaceResyncWrites(
+      writer,
+      hostId,
+      [{ ...row, ...replacement, rxBytes: b(10) }],
+      secondSync,
+    )
+    expect((await db.query('SELECT * FROM interface_snapshot')).rows[0]).toMatchObject(replacement)
+
     const removed = { guiCiscoEID: null, guiCiscoPID: null, guiSN: null }
-    for (const [index, identity] of [replacement, removed].entries()) {
-      await executeInterfaceResyncWrites(
-        db as unknown as InterfaceWriteClient,
-        'host-1',
-        [{ ...row, ...identity }],
-        new Date(`2026-06-${20 + index}T00:00:00Z`),
-      )
-    }
-    const identities = [
-      { guiCiscoEID: row.guiCiscoEID, guiCiscoPID: row.guiCiscoPID, guiSN: row.guiSN },
-      replacement,
-      removed,
-    ]
-    for (const [index, identity] of identities.entries()) {
-      expect(snapshots[index].create).toMatchObject(identity)
-      expect(snapshots[index].update).toMatchObject(identity)
-      expect(samples[index]).toMatchObject(identity)
-      expect(samples[index].sampledAt).toEqual(new Date(`2026-06-${19 + index}T00:00:00Z`))
-    }
+    await executeInterfaceResyncWrites(
+      writer,
+      hostId,
+      [{ ...row, ...removed, rxBytes: b(12), txBytes: b(0) }],
+      thirdSync,
+    )
+
+    expect((await db.query('SELECT * FROM interface_snapshot')).rows).toEqual([
+      expect.objectContaining({ ...original, ...removed, lastSeenAt: thirdSync }),
+    ])
+    expect(
+      (
+        await db.query(
+          'SELECT "sampledAt", "operSpeed", "guiCiscoEID", "guiCiscoPID", "guiSN", "dRxBytes", "dTxBytes" FROM interface_sample ORDER BY "sampledAt"',
+        )
+      ).rows,
+    ).toEqual([
+      { ...identity, sampledAt: firstSync, operSpeed: '25G', dRxBytes: null, dTxBytes: null },
+      { ...replacement, sampledAt: secondSync, operSpeed: '25G', dRxBytes: b(9), dTxBytes: b(0) },
+      { ...removed, sampledAt: thirdSync, operSpeed: '25G', dRxBytes: b(2), dTxBytes: null },
+    ])
+  })
+
+  it('batches snapshot and sample writes and does not advance the timestamp after a later batch fails', async () => {
+    const { writer, sql, batchSizes } = testWriter()
+    const rows = Array.from({ length: 1_001 }, (_, index) => ({
+      ...row,
+      dn: `fixture-port-${index}`,
+    }))
+    await expect(executeInterfaceResyncWrites(writer, hostId, rows, firstSync)).resolves.toEqual({
+      total: 1_001,
+    })
+    expect(batchSizes).toEqual([1_000, 1])
+    expect(sql).toHaveLength(3)
+    expect(sql[0]).toContain('FOR NO KEY UPDATE')
+    expect(
+      sql.slice(1).every((query) => query.includes('JOIN LATERAL') && query.includes('LIMIT 1')),
+    ).toBe(true)
+
+    const failingRows = rows.map((row) => ({ ...row, description: 'should roll back' }))
+    failingRows[1_000].rxBytes = b('9223372036854775808')
+    await expect(
+      executeInterfaceResyncWrites(writer, hostId, failingRows, secondSync),
+    ).rejects.toThrow(/out of range/)
+    expect(batchSizes).toEqual([1_000, 1, 1_000, 1])
+    expect((await db.query('SELECT count(*) AS total FROM interface_sample')).rows).toEqual([
+      { total: b(1_001) },
+    ])
+    expect((await db.query('SELECT DISTINCT description FROM interface_snapshot')).rows).toEqual([
+      { description: '' },
+    ])
+    expect((await db.query('SELECT "lastInterfaceSyncAt" FROM apic_host')).rows).toEqual([
+      { lastInterfaceSyncAt: firstSync },
+    ])
   })
 })

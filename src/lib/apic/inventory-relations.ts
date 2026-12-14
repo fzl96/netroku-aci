@@ -45,7 +45,17 @@ export async function reconcileEndpointEpgLinks(
   `)
 }
 
-type Column = readonly [name: string, type: 'text' | 'boolean' | 'jsonb', array?: boolean]
+type Column = readonly [
+  name: string,
+  type: 'text' | 'boolean' | 'jsonb' | 'timestamp',
+  array?: boolean,
+]
+const PRESENCE_COLUMNS = [
+  ['present', 'boolean'],
+  ['firstSeenAt', 'timestamp'],
+  ['lastSeenAt', 'timestamp'],
+] as const
+const INVENTORY_CHUNK_SIZE = 500
 // Identifiers and SQL types are exclusively code-owned; inventory values remain parameters.
 const TABLE_COLUMNS = {
   bd_snapshot: [
@@ -101,28 +111,57 @@ const TABLE_COLUMNS = {
     ['tenant', 'text'],
     ['appProfile', 'text'],
   ],
+  node_snapshot: [
+    ['dn', 'text'],
+    ['nodeId', 'text'],
+    ['name', 'text'],
+    ['role', 'text'],
+    ['model', 'text'],
+    ['serial', 'text'],
+    ['version', 'text'],
+    ['fabricSt', 'text'],
+    ['state', 'text'],
+    ['podId', 'text'],
+    ['uptime', 'text'],
+    ['oobMgmtAddr', 'text'],
+    ...PRESENCE_COLUMNS,
+  ],
+  hardware_component: [
+    ['dn', 'text'],
+    ['nodeId', 'text'],
+    ['type', 'text'],
+    ['name', 'text'],
+    ['operSt', 'text'],
+    ['healthy', 'boolean'],
+    ['model', 'text'],
+    ['serial', 'text'],
+    ...PRESENCE_COLUMNS,
+  ],
 } as const satisfies Record<string, readonly Column[]>
 type InventoryTable = keyof typeof TABLE_COLUMNS
 const identifier = (name: string) => Prisma.raw(`"${name}"`)
 
 /** Bulk upserts preserve existing IDs and avoid one network round trip per object. */
 export async function upsertInventoryRows(
-  tx: InventoryTransaction,
+  tx: Pick<InventoryTransaction, '$executeRaw'>,
   table: InventoryTable,
   hostId: string,
   rows: readonly object[],
 ) {
   const columns: readonly Column[] = TABLE_COLUMNS[table]
-  for (let offset = 0; offset < rows.length; offset += 100) {
+  const mutable = columns
+    .filter(([name]) => name !== 'dn' && name !== 'firstSeenAt')
+    .map(([name]) => identifier(name))
+  for (let offset = 0; offset < rows.length; offset += INVENTORY_CHUNK_SIZE) {
     const payload = JSON.stringify(
-      rows.slice(offset, offset + 100).map((row) => {
+      rows.slice(offset, offset + INVENTORY_CHUNK_SIZE).map((row) => {
         const record: Record<string, unknown> = { id: randomUUID() }
         for (const [name] of columns) record[name] = (row as Record<string, unknown>)[name]
         return record
       }),
     )
     await tx.$executeRaw(Prisma.sql`
-      INSERT INTO ${identifier(table)} (id, "apicHostId", ${Prisma.join(columns.map(([name]) => identifier(name)))})
+      INSERT INTO ${identifier(table)} AS stored (id, "apicHostId", ${Prisma.join(columns.map(([name]) => identifier(name)))})
       SELECT incoming.id, ${hostId}, ${Prisma.join(
         columns.map(([name, , array]) =>
           array
@@ -131,7 +170,10 @@ export async function upsertInventoryRows(
         ),
       )}
       FROM jsonb_to_recordset(${payload}::jsonb) AS incoming(id text, ${Prisma.join(columns.map(([name, type]) => Prisma.sql`${identifier(name)} ${Prisma.raw(type)}`))})
-      ON CONFLICT ("apicHostId", dn) DO UPDATE SET ${Prisma.join(columns.map(([name]) => Prisma.sql`${identifier(name)} = EXCLUDED.${identifier(name)}`))}
+      ON CONFLICT ("apicHostId", dn) DO UPDATE
+      SET ${Prisma.join(mutable.map((column) => Prisma.sql`${column} = EXCLUDED.${column}`))}
+      WHERE ROW(${Prisma.join(mutable.map((column) => Prisma.sql`stored.${column}`))})
+        IS DISTINCT FROM ROW(${Prisma.join(mutable.map((column) => Prisma.sql`EXCLUDED.${column}`))})
     `)
   }
 }

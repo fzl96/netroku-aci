@@ -41,25 +41,37 @@ export async function enqueueNodeChanges(
 ) {
   const previous = new Map(before.map((n) => [n.id, n]))
   const after = await tx.nodeSnapshot.findMany({ where: { apicHostId: hostId } })
-  const jobs: Prisma.InventoryReconcileJobCreateManyInput[] = []
+  const changes = new Map<
+    string,
+    Pick<Prisma.InventoryReconcileJobCreateManyInput, 'sourceKey' | 'observation'>
+  >()
   for (const n of after) {
     const old = previous.get(n.id)
     const observation = nodeObservation(n)
     if (!changed(old ? nodeObservation(old) : null, observation)) continue
-    const row = await tx.nodeSnapshot.update({
-      where: { id: n.id },
+    changes.set(n.id, { sourceKey: sourceKey(n.apicHostId, n.dn), observation })
+  }
+
+  const ids = [...changes.keys()]
+  const batchSize = 1_000
+  for (let offset = 0; offset < ids.length; offset += batchSize) {
+    const batch = ids.slice(offset, offset + batchSize)
+    const revisions = await tx.nodeSnapshot.updateManyAndReturn({
+      where: { apicHostId: hostId, id: { in: batch } },
       data: { inventoryRevision: { increment: 1 } },
+      select: { id: true, inventoryRevision: true },
     })
-    jobs.push({
-      id: crypto.randomUUID(),
-      kind: 'ACI',
-      sourceKey: sourceKey(n.apicHostId, n.dn),
-      sourceRecordId: n.id,
-      sourceRevision: row.inventoryRevision,
-      observation,
+    if (revisions.length !== batch.length) throw new Error('A node changed during resync')
+    await tx.inventoryReconcileJob.createMany({
+      data: revisions.map((node) => ({
+        ...changes.get(node.id)!,
+        id: crypto.randomUUID(),
+        kind: 'ACI',
+        sourceRecordId: node.id,
+        sourceRevision: node.inventoryRevision,
+      })),
     })
   }
-  if (jobs.length) await tx.inventoryReconcileJob.createMany({ data: jobs })
 }
 export async function enqueueLegacyChange(
   tx: Prisma.TransactionClient,

@@ -7,7 +7,7 @@ import {
   type EndpointResyncPlan,
 } from './endpoint-resync'
 import { INVENTORY_RELATION_LOCK_NAMESPACE, reconcileEndpointEpgLinks } from './inventory-relations'
-import type { Prisma } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 
 export interface ApicEndpointRow {
   mac: string
@@ -161,7 +161,7 @@ export function parseEndpointRows(epRaw: unknown[], epgRaw: unknown[]): ApicEndp
   return rows
 }
 
-const ENDPOINTS_CHUNK_SIZE = 100
+const ENDPOINTS_CHUNK_SIZE = 1_000
 const ENDPOINT_RECONCILE_TRANSACTION_TIMEOUT_MS = 30_000
 const ENDPOINT_ADVISORY_LOCK_NAMESPACE = 20_260_619
 
@@ -173,19 +173,17 @@ export class EndpointResyncInProgressError extends Error {
   }
 }
 
-type EndpointPlanDelegate = Pick<typeof prisma.endpoint, 'updateMany' | 'update' | 'create'>
-type EndpointResyncDelegate = Pick<
-  typeof prisma.endpoint,
-  'findMany' | 'count' | 'updateMany' | 'update' | 'create'
->
+type EndpointPlanDelegate = Pick<typeof prisma.endpoint, 'updateMany' | 'createMany'>
+type EndpointResyncDelegate = EndpointPlanDelegate &
+  Pick<typeof prisma.endpoint, 'findMany' | 'count'>
 
 interface EndpointMutationClient {
   endpoint: EndpointPlanDelegate
+  $executeRaw(query: Prisma.Sql): Promise<number>
 }
 
-interface EndpointResyncMutationClient {
+interface EndpointResyncMutationClient extends EndpointMutationClient {
   endpoint: EndpointResyncDelegate
-  $executeRaw(query: Prisma.Sql): Promise<number>
   $queryRaw<T = unknown>(query: TemplateStringsArray, ...values: unknown[]): Promise<T>
 }
 
@@ -333,38 +331,27 @@ async function executeEndpointResyncPlanInTransaction(
   // Relabel rows whose only change is the EPG description.
   for (let i = 0; i < plan.relabels.length; i += ENDPOINTS_CHUNK_SIZE) {
     const chunk = plan.relabels.slice(i, i + ENDPOINTS_CHUNK_SIZE)
-    await Promise.all(
-      chunk.map((row) =>
-        tx.endpoint.update({
-          where: { id: row.id },
-          data: { epgDescr: row.epgDescr, lastSeenAt: now },
-        }),
-      ),
-    )
+    const updated = await tx.$executeRaw(Prisma.sql`
+      UPDATE endpoint AS placement
+      SET "epgDescr" = incoming."epgDescr", "lastSeenAt" = ${now}
+      FROM jsonb_to_recordset(${JSON.stringify(chunk)}::jsonb) AS incoming(id text, "epgDescr" text)
+      WHERE placement.id = incoming.id AND placement."apicHostId" = ${apicHostId}
+    `)
+    if (updated !== chunk.length) throw new Error('An endpoint placement changed during resync')
   }
 
   // Insert new active placements (brand-new endpoints + new location of moved ones).
   for (let i = 0; i < plan.inserts.length; i += ENDPOINTS_CHUNK_SIZE) {
     const chunk = plan.inserts.slice(i, i + ENDPOINTS_CHUNK_SIZE)
-    await Promise.all(
-      chunk.map((row) =>
-        tx.endpoint.create({
-          data: {
-            apicHostId,
-            mac: row.mac,
-            ip: row.ip,
-            vlan: row.vlan,
-            dn: row.dn,
-            node: row.node,
-            interface: row.interface,
-            epgDescr: row.epgDescr,
-            epgDn: epgKeyFromDn(row.dn),
-            isActive: true,
-            firstSeenAt: now,
-            lastSeenAt: now,
-          },
-        }),
-      ),
-    )
+    await tx.endpoint.createMany({
+      data: chunk.map((row) => ({
+        ...row,
+        apicHostId,
+        epgDn: epgKeyFromDn(row.dn),
+        isActive: true,
+        firstSeenAt: now,
+        lastSeenAt: now,
+      })),
+    })
   }
 }

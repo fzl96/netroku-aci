@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test'
+import type { Prisma } from '@prisma/client'
 import {
   EndpointResyncInProgressError,
   executeEndpointResyncPlan,
@@ -135,28 +136,32 @@ describe('executeEndpointResyncPlan', () => {
         calls.push('updateMany')
         return { count: 1 }
       },
-      update: async () => {
+      createMany: async () => {
         expect(inTransaction).toBe(true)
-        calls.push('update')
-        return {}
-      },
-      create: async () => {
-        expect(inTransaction).toBe(true)
-        calls.push('create')
-        return {}
+        calls.push('createMany')
+        return { count: 1 }
       },
     }
 
+    const tx = {
+      endpoint,
+      $executeRaw: async (query: Prisma.Sql) => {
+        expect(inTransaction).toBe(true)
+        expect(query.text).toContain('jsonb_to_recordset')
+        calls.push('bulk-relabel')
+        return 1
+      },
+    }
     const db = {
       $transaction: async <T>(
-        fn: (tx: { endpoint: typeof endpoint }) => Promise<T>,
+        fn: (client: typeof tx) => Promise<T>,
         options?: { timeout?: number },
       ) => {
         expect(inTransaction).toBe(false)
         expect(options).toEqual({ timeout: 30000 })
         calls.push('transaction:start')
         inTransaction = true
-        const result = await fn({ endpoint })
+        const result = await fn(tx)
         inTransaction = false
         calls.push('transaction:end')
         return result
@@ -174,8 +179,8 @@ describe('executeEndpointResyncPlan', () => {
       'transaction:start',
       'updateMany',
       'updateMany',
-      'update',
-      'create',
+      'bulk-relabel',
+      'createMany',
       'transaction:end',
     ])
   })
@@ -202,15 +207,10 @@ describe('reconcileFetchedEndpoints', () => {
         calls.push('updateMany')
         return { count: 0 }
       },
-      update: async () => {
+      createMany: async () => {
         expect(inTransaction).toBe(true)
-        calls.push('update')
-        return {}
-      },
-      create: async () => {
-        expect(inTransaction).toBe(true)
-        calls.push('create')
-        return {}
+        calls.push('createMany')
+        return { count: 1 }
       },
     }
     const tx = {
@@ -263,7 +263,7 @@ describe('reconcileFetchedEndpoints', () => {
       'transaction:start',
       'advisory-lock',
       'findMany',
-      'create',
+      'createMany',
       'link-epgs',
       'count',
       'transaction:end',
@@ -286,13 +286,9 @@ describe('reconcileFetchedEndpoints', () => {
         calls.push('updateMany')
         return { count: 0 }
       },
-      update: async () => {
-        calls.push('update')
-        return {}
-      },
-      create: async () => {
-        calls.push('create')
-        return {}
+      createMany: async () => {
+        calls.push('createMany')
+        return { count: 0 }
       },
     }
     const tx = {

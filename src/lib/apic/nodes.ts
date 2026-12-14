@@ -4,6 +4,7 @@ import { enqueueNodeChanges } from '@/lib/inventory/sources/outbox'
 import { prisma } from '@/lib/prisma'
 import { apicFetch, apicLogin } from './client'
 import { isNodeOnline } from './node-status'
+import { upsertInventoryRows } from './inventory-relations'
 export { isNodeOnline } from './node-status'
 
 export interface NodeRow {
@@ -208,15 +209,15 @@ export async function fetchNodesFromApic(
   return { nodes, components }
 }
 
-const NODES_CHUNK_SIZE = 100
 const NODES_TRANSACTION_TIMEOUT_MS = 30_000
 
-type NodeSnapshotDelegate = Pick<typeof prisma.nodeSnapshot, 'upsert' | 'updateMany'>
-type HardwareComponentDelegate = Pick<typeof prisma.hardwareComponent, 'upsert' | 'updateMany'>
+type NodeSnapshotDelegate = Pick<typeof prisma.nodeSnapshot, 'updateMany'>
+type HardwareComponentDelegate = Pick<typeof prisma.hardwareComponent, 'updateMany'>
 type NodeStatusSampleDelegate = Pick<typeof prisma.nodeStatusSample, 'create'>
 type ApicHostDelegate = Pick<typeof prisma.apicHost, 'update'>
 
 interface NodeMutationClient {
+  $executeRaw: Prisma.TransactionClient['$executeRaw']
   nodeSnapshot: NodeSnapshotDelegate
   hardwareComponent: HardwareComponentDelegate
   nodeStatusSample: NodeStatusSampleDelegate
@@ -313,89 +314,29 @@ export async function executeNodeResyncWrites(
   return db.$transaction(
     async (tx) => {
       await hooks?.before(tx as Prisma.TransactionClient)
-      for (let i = 0; i < uniqueNodes.length; i += NODES_CHUNK_SIZE) {
-        const chunk = uniqueNodes.slice(i, i + NODES_CHUNK_SIZE)
-        await Promise.all(
-          chunk.map((n) =>
-            tx.nodeSnapshot.upsert({
-              where: { apicHostId_dn: { apicHostId, dn: n.dn } },
-              update: {
-                nodeId: n.nodeId,
-                name: n.name,
-                role: n.role,
-                model: n.model,
-                serial: n.serial,
-                version: n.version,
-                fabricSt: n.fabricSt,
-                state: n.state,
-                podId: n.podId,
-                uptime: n.uptime,
-                oobMgmtAddr: n.oobMgmtAddr,
-                present: true,
-                lastSeenAt: now,
-              },
-              create: {
-                apicHostId,
-                dn: n.dn,
-                nodeId: n.nodeId,
-                name: n.name,
-                role: n.role,
-                model: n.model,
-                serial: n.serial,
-                version: n.version,
-                fabricSt: n.fabricSt,
-                state: n.state,
-                podId: n.podId,
-                uptime: n.uptime,
-                oobMgmtAddr: n.oobMgmtAddr,
-                present: true,
-                firstSeenAt: now,
-                lastSeenAt: now,
-              },
-            }),
-          ),
-        )
-      }
+      await upsertInventoryRows(
+        tx,
+        'node_snapshot',
+        apicHostId,
+        uniqueNodes.map((node) => ({ ...node, present: true, firstSeenAt: now, lastSeenAt: now })),
+      )
       await tx.nodeSnapshot.updateMany({
         where: { apicHostId, present: true, dn: { notIn: uniqueNodes.map((n) => n.dn) } },
         data: { present: false },
       })
 
-      for (let i = 0; i < uniqueComponents.length; i += NODES_CHUNK_SIZE) {
-        const chunk = uniqueComponents.slice(i, i + NODES_CHUNK_SIZE)
-        await Promise.all(
-          chunk.map((c) =>
-            tx.hardwareComponent.upsert({
-              where: { apicHostId_dn: { apicHostId, dn: c.dn } },
-              update: {
-                nodeId: c.nodeId,
-                type: c.type,
-                name: c.name,
-                operSt: c.operSt,
-                healthy: isComponentHealthy(c.type, c.operSt),
-                model: c.model,
-                serial: c.serial,
-                present: true,
-                lastSeenAt: now,
-              },
-              create: {
-                apicHostId,
-                dn: c.dn,
-                nodeId: c.nodeId,
-                type: c.type,
-                name: c.name,
-                operSt: c.operSt,
-                healthy: isComponentHealthy(c.type, c.operSt),
-                model: c.model,
-                serial: c.serial,
-                present: true,
-                firstSeenAt: now,
-                lastSeenAt: now,
-              },
-            }),
-          ),
-        )
-      }
+      await upsertInventoryRows(
+        tx,
+        'hardware_component',
+        apicHostId,
+        uniqueComponents.map((component) => ({
+          ...component,
+          healthy: isComponentHealthy(component.type, component.operSt),
+          present: true,
+          firstSeenAt: now,
+          lastSeenAt: now,
+        })),
+      )
       await tx.hardwareComponent.updateMany({
         where: { apicHostId, present: true, dn: { notIn: uniqueComponents.map((c) => c.dn) } },
         data: { present: false },
