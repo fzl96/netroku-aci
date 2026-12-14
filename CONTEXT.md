@@ -261,6 +261,9 @@ The project does not enable global Cache Components. Use scoped `unstable_cache`
 - use normalized, stable values in cache keys
 - return serialized, purpose-safe data rather than Prisma records
 - default synchronized monitoring reads to an eight-hour safety lifetime, `28_800` seconds
+- cache ACI interface results per page. PostgreSQL filters and orders the rows
+  before loading their display fields and latest samples. The full list and
+  current-view export bypass the results cache.
 - keep explicitly live behavior uncached, such as Scheduler background polling
 - keep Legacy health/interface drawer histories uncached: they are on-demand,
   high-cardinality time-series reads where always-fresh data is more useful than

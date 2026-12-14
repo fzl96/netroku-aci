@@ -3,10 +3,11 @@
 import { use, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { IconDownload, IconRefresh } from '@tabler/icons-react'
+import { IconRefresh } from '@tabler/icons-react'
 import { useApicHosts } from '@/components/ApicHostsProvider'
 import { ApicCredentialDialog } from '@/components/ApicCredentialDialog'
 import type { InterfaceHealthPageParams } from '@/lib/interface-health/params'
+import { InterfaceExportDialog } from './interface-export-dialog'
 
 function HostSelect({
   params,
@@ -51,7 +52,6 @@ export function InterfaceHeaderActions({
   const [isPending, startTransition] = useTransition()
   const [syncing, setSyncing] = useState(false)
   const [credentialOpen, setCredentialOpen] = useState(false)
-  const [exporting, setExporting] = useState(false)
   const selectedHost = apicHosts.find((host) => host.id === params.hostId)
   const loading = isPending || syncing
 
@@ -72,38 +72,6 @@ export function InterfaceHeaderActions({
       toast.error(err instanceof Error ? err.message : 'Resync failed')
     } finally {
       setSyncing(false)
-    }
-  }
-
-  async function handleExport() {
-    if (!params.hostId) return
-    setExporting(true)
-    try {
-      const res = await fetch('/api/interfaces/export', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          apicHostId: params.hostId,
-          node: params.nodes.length > 0 ? params.nodes : undefined,
-        }),
-      })
-      if (!res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { error?: string }
-        throw new Error(data.error ?? 'Export failed')
-      }
-      const blob = await res.blob()
-      const url = URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = url
-      const disposition = res.headers.get('Content-Disposition') ?? ''
-      const m = /filename="([^"]+)"/.exec(disposition)
-      link.download = m?.[1] ?? 'interfaces.csv'
-      link.click()
-      URL.revokeObjectURL(url)
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Export failed')
-    } finally {
-      setExporting(false)
     }
   }
 
@@ -135,20 +103,7 @@ export function InterfaceHeaderActions({
         {syncing ? 'Syncing…' : isPending ? 'Loading…' : 'Resync'}
       </button>
 
-      <button
-        onClick={handleExport}
-        disabled={!params.hostId || exporting}
-        title="Export interface samples to CSV"
-        className={[
-          'flex items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors',
-          params.hostId && !exporting
-            ? 'border-border text-foreground hover:bg-muted'
-            : 'cursor-not-allowed border-border text-faint',
-        ].join(' ')}
-      >
-        <IconDownload size={12} stroke={1.75} />
-        {exporting ? 'Exporting…' : 'Export'}
-      </button>
+      <InterfaceExportDialog params={params} />
 
       <ApicCredentialDialog
         open={credentialOpen}

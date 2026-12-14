@@ -1,5 +1,6 @@
 import 'server-only'
 
+import { createHash } from 'node:crypto'
 import type { Prisma } from '@prisma/client'
 import { unstable_cache } from 'next/cache'
 import { cache } from 'react'
@@ -12,42 +13,29 @@ import {
   type ErrorTrendPoint,
   type ErrorTrendRange,
 } from './error-trend'
-import { sortByCrcWindowTotal, sumCrcByInterface } from './crc-window'
+import { sumCrcByInterface } from './crc-window'
 import type { InterfaceExportSample } from './export'
-import { buildInterfaceSnapshotWhere } from './interface-query'
+import { buildInterfaceResultsQuery } from './interface-query'
 import {
   interfaceWindowStart,
   type InterfaceHealthPageParams,
   type InterfacePageSize,
   type InterfaceWindow,
 } from './params'
-import { sortInterfaceRows, type InterfaceSortDirection, type TableSortKey } from './sort'
-import { queryStateChangedInterfaceIds } from './state-change-query'
+import type { InterfaceSortDirection, TableSortKey } from './sort'
 import {
   isRecentLinkStateChange,
   serializeStatusSamples,
   type InterfaceStatusDetails,
 } from './state-changes'
+import {
+  buildWeeklyInterfaceSamplesQuery,
+  type InterfaceExportWeek,
+  type WeeklyInterfaceExportRequest,
+  type WeeklyInterfaceSample,
+} from './weekly-export-query'
 
 const INTERFACE_CACHE_SECONDS = 28_800
-
-const SAMPLE_SELECT = {
-  sampledAt: true,
-  rxBytes: true,
-  rxErrors: true,
-  rxCrcErrors: true,
-  rxAlignErrors: true,
-  txBytes: true,
-  txErrors: true,
-  dRxBytes: true,
-  dRxErrors: true,
-  dRxDiscards: true,
-  dRxCrcErrors: true,
-  dRxAlignErrors: true,
-  dTxBytes: true,
-  dTxErrors: true,
-  dTxDiscards: true,
-} satisfies Prisma.InterfaceSampleSelect
 
 export type InterfaceHostOption = { id: string; name: string; host: string }
 export type InterfaceHostResolution =
@@ -174,18 +162,14 @@ export async function getInterfaceOverview(hostId: string): Promise<InterfaceOve
           where: { id: hostId },
           select: { lastInterfaceSyncAt: true },
         }),
-        prisma.interfaceSnapshot.findMany({
-          where: { apicHostId: hostId },
-          select: { node: true },
-          distinct: ['node'],
+        prisma.interfaceSnapshot.groupBy({
+          by: ['node'],
+          where: { apicHostId: hostId, node: { not: '' } },
         }),
       ])
       return {
         lastSyncedAt: host?.lastInterfaceSyncAt?.toISOString() ?? null,
-        availableNodes: nodes
-          .map((row) => row.node)
-          .filter((node) => node !== '')
-          .sort(),
+        availableNodes: nodes.map((row) => row.node).sort(),
       }
     },
     ['interface-health', 'overview', hostId],
@@ -256,7 +240,7 @@ function displaySort(params: InterfaceHealthPageParams): {
   return { sortKey: null, sortDirection: 'desc' }
 }
 
-type StoredSnapshot = {
+type StoredInterfaceRow = {
   id: string
   node: string
   ifName: string
@@ -269,15 +253,27 @@ type StoredSnapshot = {
   guiCiscoPID: string | null
   guiSN: string | null
   lastLinkStChg: Date | null
-  samples: Array<Prisma.InterfaceSampleGetPayload<{ select: typeof SAMPLE_SELECT }>>
+  sampledAt: Date | null
+  rxBytes: bigint | null
+  rxErrors: bigint | null
+  rxCrcErrors: bigint | null
+  rxAlignErrors: bigint | null
+  txBytes: bigint | null
+  txErrors: bigint | null
+  dRxBytes: bigint | null
+  dRxErrors: bigint | null
+  dRxDiscards: bigint | null
+  dRxCrcErrors: bigint | null
+  dRxAlignErrors: bigint | null
+  dTxBytes: bigint | null
+  dTxErrors: bigint | null
+  dTxDiscards: bigint | null
+  crcWindowTotal: string | null
 }
 
-function serializeRow(
-  row: StoredSnapshot,
-  crcTotals: Map<string, bigint> | null,
-  windowStart: Date,
-): InterfaceRow {
-  const latest = row.samples[0]
+type InterfaceQueryRow = { total: bigint } & (StoredInterfaceRow | { id: null })
+
+function serializeRow(row: StoredInterfaceRow, windowStart: Date): InterfaceRow {
   return {
     id: row.id,
     node: row.node,
@@ -291,22 +287,22 @@ function serializeRow(
     guiCiscoPID: row.guiCiscoPID,
     guiSN: row.guiSN,
     lastLinkStChg: row.lastLinkStChg?.toISOString() ?? null,
-    lastSampledAt: latest?.sampledAt.toISOString() ?? null,
-    rxBytes: latest?.rxBytes.toString() ?? null,
-    rxErrors: latest?.rxErrors.toString() ?? null,
-    rxCrcErrors: latest?.rxCrcErrors.toString() ?? null,
-    rxAlignErrors: latest?.rxAlignErrors.toString() ?? null,
-    txBytes: latest?.txBytes.toString() ?? null,
-    txErrors: latest?.txErrors.toString() ?? null,
-    dRxBytes: latest?.dRxBytes?.toString() ?? null,
-    dRxErrors: latest?.dRxErrors?.toString() ?? null,
-    dRxDiscards: latest?.dRxDiscards?.toString() ?? null,
-    dRxCrcErrors: latest?.dRxCrcErrors?.toString() ?? null,
-    dRxAlignErrors: latest?.dRxAlignErrors?.toString() ?? null,
-    dTxBytes: latest?.dTxBytes?.toString() ?? null,
-    dTxErrors: latest?.dTxErrors?.toString() ?? null,
-    dTxDiscards: latest?.dTxDiscards?.toString() ?? null,
-    crcWindowTotal: crcTotals ? (crcTotals.get(row.id) ?? BigInt(0)).toString() : null,
+    lastSampledAt: row.sampledAt?.toISOString() ?? null,
+    rxBytes: row.rxBytes?.toString() ?? null,
+    rxErrors: row.rxErrors?.toString() ?? null,
+    rxCrcErrors: row.rxCrcErrors?.toString() ?? null,
+    rxAlignErrors: row.rxAlignErrors?.toString() ?? null,
+    txBytes: row.txBytes?.toString() ?? null,
+    txErrors: row.txErrors?.toString() ?? null,
+    dRxBytes: row.dRxBytes?.toString() ?? null,
+    dRxErrors: row.dRxErrors?.toString() ?? null,
+    dRxDiscards: row.dRxDiscards?.toString() ?? null,
+    dRxCrcErrors: row.dRxCrcErrors?.toString() ?? null,
+    dRxAlignErrors: row.dRxAlignErrors?.toString() ?? null,
+    dTxBytes: row.dTxBytes?.toString() ?? null,
+    dTxErrors: row.dTxErrors?.toString() ?? null,
+    dTxDiscards: row.dTxDiscards?.toString() ?? null,
+    crcWindowTotal: row.crcWindowTotal,
     hasRecentStateChange: isRecentLinkStateChange(row.lastLinkStChg, windowStart),
   }
 }
@@ -317,58 +313,32 @@ export async function getInterfaceResults(
 ): Promise<InterfaceResultsData> {
   await authorize()
 
-  // Authentication remains outside every persistent cache producer. The view
-  // can pass its already-started CRC read so the trend and table share it.
   const crcWindow =
     params.view === 'crc'
       ? (preloadedCrcWindow ?? (await readCachedInterfaceCrcWindow(params.hostId, params.window)))
       : null
+  const crcTotalsJson = JSON.stringify(crcWindow?.totals ?? [])
 
-  const rows = await unstable_cache(
-    async (crcWindowTotals: InterfaceCrcWindowTotal[] | null): Promise<InterfaceRow[]> => {
-      const windowStart = interfaceWindowStart(params.window, new Date())
+  // CRC results must match the version of the totals used by the trend chart.
+  const readPage = async () => {
+    const windowStart = interfaceWindowStart(params.window, new Date())
+    const rows = await prisma.$queryRaw<InterfaceQueryRow[]>(
+      buildInterfaceResultsQuery(params, windowStart, crcTotalsJson),
+    )
+    const total = Number(rows[0]?.total ?? 0)
+    return {
+      rows: rows.flatMap((row) => (row.id === null ? [] : [serializeRow(row, windowStart)])),
+      total,
+      page: params.page,
+      pageSize: params.pageSize,
+      ...displaySort(params),
+    }
+  }
 
-      const crcTotals = crcWindowTotals
-        ? new Map(
-            crcWindowTotals.map(({ interfaceId, total }) => [interfaceId, BigInt(total)] as const),
-          )
-        : null
+  if (params.pageSize === 'all') return readPage()
 
-      const stateChangedInterfaceIds =
-        params.view === 'state-changed'
-          ? await queryStateChangedInterfaceIds(
-              (sql) => prisma.$queryRaw<Array<{ interfaceId: string }>>(sql),
-              params.hostId,
-              windowStart,
-            )
-          : []
-
-      const where = buildInterfaceSnapshotWhere({
-        apicHostId: params.hostId,
-        view: params.view,
-        windowStart,
-        stateChangedInterfaceIds,
-        crcInterfaceIds: crcTotals ? [...crcTotals.keys()] : [],
-        nodeFilter: params.nodes,
-        query: params.query,
-      })
-
-      const snapshots = (await prisma.interfaceSnapshot.findMany({
-        where,
-        orderBy: [{ node: 'asc' }, { ifName: 'asc' }],
-        include: { samples: { orderBy: { sampledAt: 'desc' }, take: 1, select: SAMPLE_SELECT } },
-      })) as unknown as StoredSnapshot[]
-
-      const sorted =
-        params.sort.kind === 'crc-window'
-          ? sortByCrcWindowTotal(snapshots, crcTotals ?? new Map(), params.sort.direction)
-          : sortInterfaceRows(
-              snapshots,
-              params.sort.kind === 'counter' ? params.sort.sort : undefined,
-            )
-
-      return sorted.map((row) => serializeRow(row, crcTotals, windowStart))
-    },
+  return unstable_cache(
+    readPage,
     [
       'interface-health',
       'results',
@@ -378,18 +348,12 @@ export async function getInterfaceResults(
       params.query,
       JSON.stringify(params.nodes),
       sortToken(params),
+      String(params.page),
+      String(params.pageSize),
+      crcWindow ? createHash('sha256').update(crcTotalsJson).digest('hex') : '',
     ],
     cacheOptions(params.hostId),
-  )(crcWindow?.totals ?? null)
-
-  const start = params.pageSize === 'all' ? 0 : (params.page - 1) * params.pageSize
-  return {
-    rows: params.pageSize === 'all' ? rows : rows.slice(start, start + params.pageSize),
-    total: rows.length,
-    page: params.page,
-    pageSize: params.pageSize,
-    ...displaySort(params),
-  }
+  )()
 }
 
 const STATUS_SAMPLE_SELECT = {
@@ -542,16 +506,38 @@ function serializeInterfaceExportSample(
   }
 }
 
-/** Exports read raw counters rather than the page's serialized rows, so they
- *  bypass the page cache and stream straight from the sample table. */
+async function findInterfaceExportHost(hostId: string) {
+  await authorize()
+  return prisma.apicHost.findFirst({
+    where: { id: hostId },
+    select: { id: true, name: true },
+  })
+}
+
+export async function getCurrentInterfaceExport(params: InterfaceHealthPageParams) {
+  const host = await findInterfaceExportHost(params.hostId)
+  if (!host) return null
+  const { rows } = await getInterfaceResults({ ...params, page: 1, pageSize: 'all' })
+  return { hostName: host.name, rows }
+}
+
+export async function getWeeklyInterfaceExport(
+  request: WeeklyInterfaceExportRequest,
+  weeks: InterfaceExportWeek[],
+) {
+  const host = await findInterfaceExportHost(request.hostId)
+  if (!host) return null
+  const samples = await prisma.$queryRaw<WeeklyInterfaceSample[]>(
+    buildWeeklyInterfaceSamplesQuery(request, weeks),
+  )
+  return { hostName: host.name, samples }
+}
+
+/** Raw historical export kept for callers that request samples. */
 export async function getInterfaceExport(
   request: InterfaceExportRequest,
 ): Promise<InterfaceExportData | null> {
-  await authorize()
-  const host = await prisma.apicHost.findFirst({
-    where: { id: request.hostId },
-    select: { id: true, name: true },
-  })
+  const host = await findInterfaceExportHost(request.hostId)
   if (!host) return null
 
   const samples = await prisma.interfaceSample.findMany({

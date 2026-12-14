@@ -8,8 +8,7 @@ export const CRC_WINDOW_SORT_KEY = 'crcWindowTotal'
 export type InterfacePageSize = (typeof INTERFACE_PAGE_SIZES)[number] | 'all'
 export type InterfaceWindow = '7d' | '30d'
 
-/** How the result rows are ordered. The CRC view ranks by windowed CRC total
- *  unless the reader picked a counter column, which `sortInterfaceRows` owns. */
+/** The CRC view ranks by windowed total unless the reader picks a counter column. */
 export type InterfaceTableSort =
   | { kind: 'natural' }
   | { kind: 'counter'; sort: InterfaceSort }

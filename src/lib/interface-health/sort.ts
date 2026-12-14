@@ -9,9 +9,7 @@ export type InterfaceSortKey =
 export type InterfaceSortDirection = 'asc' | 'desc'
 export type InterfaceSortMode = 'delta' | 'current'
 
-/** Column sort keys usable by the table header — includes the CRC-view-only
- *  windowed-total key, which is resolved in page.tsx rather than by
- *  sortInterfaceRows. */
+/** Sort keys available in the table, including the CRC view's window total. */
 export type TableSortKey = InterfaceSortKey | 'crcWindowTotal'
 
 export interface InterfaceSort {
@@ -80,22 +78,22 @@ function naturalInterfaceOrder(a: SortableInterfaceRow, b: SortableInterfaceRow)
   return NATURAL_COLLATOR.compare(a.ifName, b.ifName)
 }
 
-function counterValue(row: SortableInterfaceCounterRow, sort: InterfaceSort): bigint | null {
-  const sample = row.samples?.[0]
-  if (!sample) return null
-  const field = sort.mode === 'delta' ? DELTA_FIELD_BY_KEY[sort.key] : sort.key
-  return sample[field] ?? null
+export function interfaceCounterSortField(sort: InterfaceSort) {
+  const key = INTERFACE_SORT_KEYS.find((key) => key === sort.key)
+  if (!key) throw new Error('Unsupported interface counter sort')
+  return sort.mode === 'delta' ? DELTA_FIELD_BY_KEY[key] : key
 }
 
 export function sortInterfaceRows<T extends SortableInterfaceCounterRow>(
   rows: T[],
   sort?: InterfaceSort,
 ): T[] {
-  return [...rows].sort((a, b) => {
-    if (!sort) return naturalInterfaceOrder(a, b)
+  if (!sort) return [...rows].sort(naturalInterfaceOrder)
 
-    const aValue = counterValue(a, sort)
-    const bValue = counterValue(b, sort)
+  const field = interfaceCounterSortField(sort)
+  return [...rows].sort((a, b) => {
+    const aValue = a.samples?.[0]?.[field] ?? null
+    const bValue = b.samples?.[0]?.[field] ?? null
 
     if (aValue === null && bValue !== null) return 1
     if (aValue !== null && bValue === null) return -1

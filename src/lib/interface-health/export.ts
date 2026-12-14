@@ -1,3 +1,8 @@
+import Papa from 'papaparse'
+import { selectVisibleCounters } from './counter-mode'
+import type { InterfaceHealthPageParams } from './params'
+import type { InterfaceRow } from './query'
+
 export type InterfaceExportSample = {
   sampledAt: Date
   adminSt: string
@@ -115,6 +120,40 @@ export function buildInterfaceSamplesCsv(samples: InterfaceExportSample[]): stri
     )
   }
   return lines.join('\n') + '\n'
+}
+
+export function buildCurrentInterfaceCsv(
+  rows: InterfaceRow[],
+  { view, window, counterMode }: Pick<InterfaceHealthPageParams, 'view' | 'window' | 'counterMode'>,
+): string {
+  const crcLabel = view === 'crc' ? `CRC (${window})` : counterMode === 'delta' ? 'CRC Δ' : 'CRC'
+  const header = [
+    'Node',
+    'Interface',
+    'Description',
+    'Admin',
+    'Oper',
+    'PID',
+    'SN',
+    crcLabel,
+    'Last link change',
+  ]
+  const data = rows.map((row) => {
+    const crc =
+      view === 'crc' ? row.crcWindowTotal : selectVisibleCounters(row, counterMode).rxCrcErrors
+    return [
+      row.node,
+      row.ifName,
+      row.description,
+      row.adminSt,
+      row.operSt || (row.adminSt.toLowerCase() === 'up' ? 'down' : ''),
+      row.guiCiscoPID,
+      row.guiSN,
+      crc ?? (counterMode === 'delta' && view !== 'crc' ? 'Reset' : ''),
+      row.lastLinkStChg,
+    ]
+  })
+  return Papa.unparse([header, ...data], { escapeFormulae: true }) + '\r\n'
 }
 
 export function interfaceExportFilename(hostName: string, now: Date): string {

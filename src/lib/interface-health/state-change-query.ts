@@ -1,9 +1,5 @@
 import { Prisma } from '@prisma/client'
 
-export type StateChangeQueryExecutor = (
-  query: Prisma.Sql,
-) => Promise<Array<{ interfaceId: string }>>
-
 export function buildStateChangedInterfaceIdsQuery(
   apicHostId: string,
   windowStart: Date,
@@ -66,13 +62,4 @@ export function buildStateChangedInterfaceIdsQuery(
         OR "previousOperSt" IS DISTINCT FROM "operSt"
       )
   `
-}
-
-export async function queryStateChangedInterfaceIds(
-  execute: StateChangeQueryExecutor,
-  apicHostId: string,
-  windowStart: Date,
-): Promise<string[]> {
-  const rows = await execute(buildStateChangedInterfaceIdsQuery(apicHostId, windowStart))
-  return rows.map((row) => row.interfaceId)
 }

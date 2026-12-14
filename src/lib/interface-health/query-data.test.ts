@@ -1,5 +1,9 @@
-import { beforeEach, describe, expect, it, mock } from 'bun:test'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, mock } from 'bun:test'
+import { readFile } from 'node:fs/promises'
+import { PGlite } from '@electric-sql/pglite'
+import type { Prisma } from '@prisma/client'
 import * as React from 'react'
+import { buildInterfaceResultsQuery } from './interface-query'
 import type { InterfaceHealthPageParams } from './params'
 
 class AuthenticationRequiredError extends Error {}
@@ -67,58 +71,73 @@ const interfaceSampleFindMany = mock(
     args.select?.adminSt ? [exportSample] : crcSamples,
 )
 
-function snapshot(id: string, node: string, ifName: string, crc: bigint) {
-  return {
-    id,
-    node,
-    ifName,
-    dn: `topology/${node}/${ifName}`,
-    usage: 'epg',
-    adminSt: 'up',
-    operSt: 'up',
-    operSpeed: '10G',
-    description: '',
-    guiCiscoPID: 'SFP-10G-SR-S',
-    guiSN: 'ACW274905XX',
-    lastLinkStChg: new Date('2026-01-03T00:00:00Z'),
-    secret: 'omit-snapshot',
-    samples: [
-      {
-        sampledAt: new Date('2026-01-04T00:00:00Z'),
-        rxBytes: BigInt(10),
-        rxErrors: BigInt(1),
-        rxCrcErrors: crc,
-        rxAlignErrors: BigInt(0),
-        txBytes: BigInt(20),
-        txErrors: BigInt(2),
-        dRxBytes: BigInt(3),
-        dRxErrors: BigInt(4),
-        dRxDiscards: BigInt(5),
-        dRxCrcErrors: crc,
-        dRxAlignErrors: null,
-        dTxBytes: BigInt(6),
-        dTxErrors: BigInt(7),
-        dTxDiscards: null,
-      },
-    ],
-  }
-}
-
-const snapshots = [
-  snapshot('i1', 'leaf-1', 'eth1/1', BigInt(2)),
-  snapshot('i2', 'leaf-2', 'eth1/2', BigInt(5)),
-]
 const interfaceSnapshotFindUnique = mock(async () => ({
-  ...snapshots[0],
+  id: 'i1',
   apicHostId: 'h2',
+  node: 'leaf-1',
+  ifName: 'eth1/1',
+  dn: 'topology/leaf-1/eth1/1',
+  usage: 'epg',
+  adminSt: 'up',
+  operSt: 'up',
+  operSpeed: '10G',
+  description: '',
+  lastLinkStChg: new Date('2026-01-03T00:00:00Z'),
   firstSeenAt: new Date('2026-01-01T00:00:00Z'),
   lastSeenAt: new Date('2026-01-05T00:00:00Z'),
+  secret: 'omit-snapshot',
 }))
-const interfaceSnapshotFindMany = mock(
-  async (args: { distinct?: string[] }) =>
-    (args.distinct ? [{ node: 'leaf-2' }, { node: '' }, { node: 'leaf-1' }] : snapshots) as never,
-)
-const queryRaw = mock(async () => [{ interfaceId: 'i2' }])
+const interfaceSnapshotGroupBy = mock(async () => [{ node: 'leaf-2' }, { node: 'leaf-1' }])
+const db = new PGlite()
+const queryRaw = mock(async (sql: Prisma.Sql) => (await db.query(sql.text, sql.values)).rows)
+
+beforeAll(async () => {
+  for (const migration of [
+    '20260619012552_init',
+    '20260905133032_add_interface_transceiver',
+    '20261215000000_interface_natural_sort',
+  ]) {
+    await db.exec(
+      await readFile(
+        new URL(`../../../prisma/migrations/${migration}/migration.sql`, import.meta.url),
+        'utf8',
+      ),
+    )
+  }
+  await db.exec(`
+    INSERT INTO apic_host (id, name, host, "updatedAt") VALUES
+      ('h1', 'Fabric', 'fixture-1', now()), ('h2', 'Other fabric', 'fixture-2', now()),
+      ('h3', 'Paged fabric', 'fixture-3', now());
+    INSERT INTO interface_snapshot
+      (id, "apicHostId", dn, node, "ifName", usage, "adminSt", "operSt", "operSpeed",
+       "guiCiscoPID", "guiSN", "lastLinkStChg", description)
+    VALUES
+      ('i1', 'h1', 'topology/leaf-1/eth1/1', 'leaf-1', 'eth1/1', 'epg', 'up', 'up', '10G',
+       'SFP-10G-SR-S', 'ACW274905XX', '2026-01-03', ''),
+      ('i2', 'h1', 'topology/leaf-2/eth1/2', 'leaf-2', 'eth1/2', 'epg', 'up', 'up', '10G',
+       'SFP-10G-SR-S', 'ACW274905XX', '2026-01-03', ''),
+      ('i3', 'h2', 'topology/leaf-1/eth1/3', 'leaf-1', 'eth1/3', '', 'up', 'up', '',
+       NULL, NULL, '2026-01-05', 'Server');
+    INSERT INTO interface_snapshot (id, "apicHostId", dn, node, "ifName")
+    SELECT 'page-' || port, 'h3', 'port-' || port, 'leaf-1', 'eth1/' || lpad(port::text, 2, '0')
+    FROM generate_series(1, 12) AS port;
+    INSERT INTO interface_sample (
+      id, "apicHostId", "interfaceId", "sampledAt", "adminSt", "operSt", "operSpeed",
+      "rxBytes", "rxPkts", "rxErrors", "rxDiscards", "rxCrcErrors", "rxAlignErrors",
+      "txBytes", "txPkts", "txErrors", "txDiscards", "dRxBytes", "dRxErrors", "dRxDiscards",
+      "dRxCrcErrors", "dTxBytes", "dTxErrors"
+    ) SELECT
+      sample.id, 'h1', sample.port, sample.date::timestamp, 'up', sample.oper, '10G',
+      10, 0, 1, 0, sample.crc, 0, 20, 0, 2, 0, 3, 4, 5, sample.delta, 6, 7
+    FROM (VALUES
+      ('old', 'i1', '2026-01-01', 'down', 99, 99),
+      ('s1', 'i1', '2026-01-04', 'up', 2, 2),
+      ('s2', 'i2', '2026-01-04', 'up', 5, 5)
+    ) AS sample (id, port, date, oper, crc, delta);
+  `)
+}, 30000)
+
+afterAll(() => db.close())
 
 const cacheCalls: Array<{
   key: string[]
@@ -137,7 +156,7 @@ mock.module('@/lib/prisma', () => ({
     apicHost: { findMany: apicHostFindMany, findFirst: apicHostFindFirst },
     interfaceSample: { findMany: interfaceSampleFindMany },
     interfaceSnapshot: {
-      findMany: interfaceSnapshotFindMany,
+      groupBy: interfaceSnapshotGroupBy,
       findUnique: interfaceSnapshotFindUnique,
     },
     $queryRaw: queryRaw,
@@ -161,6 +180,7 @@ mock.module('next/cache', () => ({
 mock.module('react', () => ({ ...React, cache: (fn: unknown) => fn }))
 
 const query = await import('./query')
+const { POST: postExport } = await import('@/app/api/interfaces/export/route')
 
 const base: InterfaceHealthPageParams = {
   hostId: 'h1',
@@ -180,6 +200,59 @@ beforeEach(() => {
   cacheCalls.length = 0
   requireSession.mockClear()
   interfaceSampleFindMany.mockClear()
+  queryRaw.mockClear()
+})
+
+function exportRequest(body: Record<string, unknown>) {
+  return new Request('http://localhost/api/interfaces/export', {
+    method: 'POST',
+    body: JSON.stringify({ apicHostId: 'h1', ...body }),
+  })
+}
+
+describe('interface export API', () => {
+  it('exports the current view and sort without fetching historical samples', async () => {
+    const response = await postExport(exportRequest({ scope: 'current', sort: 'rxCrcErrors' }))
+    expect(response.status).toBe(200)
+    expect(response.headers.get('Content-Disposition')).toContain('-current.csv')
+    const [header, first, second] = (await response.text()).trimEnd().split('\r\n')
+    expect(header).toBe('Node,Interface,Description,Admin,Oper,PID,SN,CRC Δ,Last link change')
+    expect(first).toBe('leaf-2,eth1/2,,up,up,SFP-10G-SR-S,ACW274905XX,5,2026-01-03T00:00:00.000Z')
+    expect(second).toStartWith('leaf-1,eth1/1,')
+    expect(interfaceSampleFindMany).not.toHaveBeenCalled()
+    const allRows = await query.getCurrentInterfaceExport({ ...base, page: 2, pageSize: 10 })
+    expect(allRows?.rows).toHaveLength(2)
+  })
+
+  it('downloads a weekly Excel workbook with a four-week default', async () => {
+    const sample = {
+      interfaceId: 'i2',
+      node: 'leaf-2',
+      ifName: 'eth1/2',
+      description: 'Uplink',
+      weekIndex: 3,
+      adminSt: 'up',
+      operSt: 'down',
+    }
+    queryRaw.mockImplementationOnce(async () => [sample])
+    const response = await postExport(exportRequest({ scope: 'weekly' }))
+    expect(response.status).toBe(200)
+    expect(response.headers.get('Content-Type')).toBe(
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    )
+    expect(response.headers.get('Content-Disposition')).toContain('-4-weeks.xlsx')
+    expect(new Uint8Array(await response.arrayBuffer()).slice(0, 2)).toEqual(
+      new Uint8Array([80, 75]),
+    )
+  })
+
+  it('validates weekly requests and preserves sample exports for existing callers', async () => {
+    const invalid = await postExport(exportRequest({ scope: 'weekly', weeks: 53 }))
+    expect(invalid.status).toBe(400)
+    const legacy = await postExport(exportRequest({ node: ['leaf-1'] }))
+    expect(legacy.status).toBe(200)
+    expect((await legacy.text()).startsWith('sampledAt,node,ifName,')).toBe(true)
+  })
 })
 
 describe('interface health authorization', () => {
@@ -264,6 +337,22 @@ describe('getInterfaceCrcWindow', () => {
 })
 
 describe('getInterfaceResults', () => {
+  it('passes the requested page to PostgreSQL before loading interface data', async () => {
+    const results = await query.getInterfaceResults({
+      ...base,
+      hostId: 'h3',
+      page: 2,
+      pageSize: 10,
+    })
+
+    const sql = queryRaw.mock.calls.at(-1)?.[0]
+    expect(sql?.text).toMatch(/LIMIT \$\d+ OFFSET \$\d+/)
+    expect(sql?.values).toContain(10)
+    expect(sql?.values).toContain(BigInt(10))
+    expect(results.total).toBe(12)
+    expect(results.rows.map(({ id }) => id)).toEqual(['page-11', 'page-12'])
+  })
+
   it('serializes rows into safe shapes and drops unselected columns', async () => {
     const results = await query.getInterfaceResults(base)
     expect(results.total).toBe(2)
@@ -330,23 +419,23 @@ describe('getInterfaceResults', () => {
     expect(requireSession).toHaveBeenCalledTimes(1)
   })
 
-  it('makes preloaded CRC totals an explicit result-cache input', async () => {
-    const preloaded = {
-      trend: [],
-      totals: [{ interfaceId: 'i1', total: '9' }],
+  it('keys the result cache by the CRC totals shared with the chart', async () => {
+    const params: InterfaceHealthPageParams = {
+      ...base,
+      view: 'crc',
+      sort: { kind: 'crc-window', direction: 'desc' },
     }
+    const preloaded = { trend: [], totals: [{ interfaceId: 'i1', total: '9' }] }
+    const first = await query.getInterfaceResults(params, preloaded)
+    const firstKey = cacheCalls.at(-1)?.key
+    await query.getInterfaceResults(params, preloaded)
+    expect(cacheCalls.at(-1)?.key).toEqual(firstKey)
 
-    await query.getInterfaceResults(
-      {
-        ...base,
-        view: 'crc',
-        sort: { kind: 'crc-window', direction: 'desc' },
-      },
-      preloaded,
-    )
-
-    const resultsCache = cacheCalls.find((call) => call.key[1] === 'results')
-    expect(resultsCache?.invocationArgs).toEqual([[preloaded.totals]])
+    preloaded.totals[0].total = '10'
+    const updated = await query.getInterfaceResults(params, preloaded)
+    expect(cacheCalls.at(-1)?.key).not.toEqual(firstKey)
+    expect(first.rows.map((row) => row.crcWindowTotal)).toEqual(['9'])
+    expect(updated.rows.map((row) => row.crcWindowTotal)).toEqual(['10'])
   })
 
   it('honours an ascending CRC window sort', async () => {
@@ -376,6 +465,32 @@ describe('getInterfaceResults', () => {
 
     const all = await query.getInterfaceResults({ ...base, pageSize: 'all' })
     expect(all.rows).toHaveLength(2)
+    expect(cacheCalls).toHaveLength(1)
+  })
+
+  it('filters by APIC, nodes, and case-insensitive search and keeps unsampled ports', async () => {
+    const filters = { ...base, hostId: 'h2', nodes: ['leaf-1'], query: ' server ' }
+    const results = await query.getInterfaceResults(filters)
+    expect(results.total).toBe(1)
+    expect(results.rows[0]).toMatchObject({ id: 'i3', rxCrcErrors: null, lastSampledAt: null })
+    expect((await query.getInterfaceResults({ ...filters, nodes: ['leaf-2'] })).total).toBe(0)
+    expect((await query.getInterfaceResults({ ...filters, hostId: 'h1' })).total).toBe(0)
+  })
+
+  it('includes both kinds of state changes and applies search to both', async () => {
+    const windowStart = new Date('2026-01-04T00:00:00Z')
+    const params = { ...base, view: 'state-changed' as const }
+    const changed = await queryRaw(buildInterfaceResultsQuery(params, windowStart, '[]'))
+    const filtered = await queryRaw(
+      buildInterfaceResultsQuery({ ...params, query: 'leaf-2' }, windowStart, '[]'),
+    )
+    const snapshotChange = await queryRaw(
+      buildInterfaceResultsQuery({ ...params, hostId: 'h2', query: '   ' }, windowStart, '[]'),
+    )
+
+    expect(changed.map((row) => (row as { id: string }).id)).toEqual(['i1'])
+    expect(filtered).toEqual([expect.objectContaining({ id: null, total: 0 })])
+    expect(snapshotChange.map((row) => (row as { id: string }).id)).toEqual(['i3'])
   })
 
   it('keys the result cache by every filter that changes the row set', async () => {
@@ -396,6 +511,9 @@ describe('getInterfaceResults', () => {
       'eth',
       '["leaf-1","leaf-2"]',
       'natural::desc:current',
+      '1',
+      '50',
+      '',
     ])
     expect(cacheCalls.at(-1)?.options.tags).toEqual(['interfaces:all', 'interfaces:host:h1'])
   })
