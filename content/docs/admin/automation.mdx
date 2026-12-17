@@ -1,0 +1,43 @@
+---
+title: Netroku Automation
+description: Run backups, generate branch configurations, check device health and prepare maintenance reports.
+---
+
+Select **Netroku Automation** in the feature scope menu. Administrators share the same settings, templates, projects and history. The automation worker runs scheduled jobs even when the browser is closed.
+
+## First setup
+
+Start the Compose `automation` service with the same `ENCRYPTION_KEY` as the web app. The worker uses `/data` for its database and generated files. On a native installation, the default location is `automation/data`. Use a persistent, private directory and back up the key separately.
+
+For backups and health checks, download the CSV header from Settings. Upload UTF-8 files using semicolons or commas. Leave an upload blank to retain the saved list. Select **Manual only** while checking your inventory. To automate future runs, choose a schedule and check the timezone shown in Settings.
+
+## Backup Configuration
+
+1. Upload the relevant DC, HO, Branch and APIC inventories and set the worker count for each group.
+2. Choose a storage volume and optional subfolder. Mount an external directory through `AUTOMATION_BACKUP_VOLUME` in Compose or register absolute directories through `AUTOMATION_BACKUP_ROOTS` on a native worker.
+3. Save settings and select **Run now**. Pick a month and expand a week to review a previous run.
+4. Expand **Successful** or **Failed**, then choose a group and device. Open a text backup and use **Compare** to select another run or file.
+
+## Branch Configuration
+
+Select **New template** to paste configuration text or load a UTF-8 text file. Each distinct `<<NAME>>` creates one input. Repeating a name inserts the same value throughout the file. Use **Settings** to edit the text, display labels and value sources.
+
+Select **Generate**, enter the branch name, IP and required parameters, then choose **Generate and save .txt**. The staging engineer and customer requester are optional. For `<<IP-LAN>>.65`, enter only the first three octets.
+
+**History** lets you search by branch, IP, template or person and view or download previous files. Deleting a template preserves its generated files. Deleting a history entry also deletes the corresponding text file.
+
+## Health Check
+
+Upload one inventory for both platforms. Device types containing `apic` go to ACI. All other rows go to Legacy. The first save applies your settings to each included platform. Later edits apply the schedule, workers and Webex settings to the selected tab. A mixed CSV updates both device lists.
+
+Choose **Run both** to queue both checks or run just the selected platform. Open the ACI and Legacy tabs to review their workbooks and comparisons against the previous successful run. A successful collection can still contain device faults.
+
+Backups and health checks can send results to Webex. Check the delivery status on each run. Missing bot or room settings skip delivery.
+
+## Preventive Maintenance
+
+1. Create a project for each maintenance period. Download the device CSV header and provide a hostname for every row. Include the IP for credential matching.
+2. Select each device and add front and back photos. Use **Manual evidence** for screenshots from devices requiring interactive login.
+3. To collect live evidence, upload credentials and review the matches before selecting **Collect evidence**.
+4. Under **Word template**, download the generic layout or upload a private DOCX. Preserve the device loop and hostname field. A project upload overrides the private worker default.
+5. Select **Generate Word report**. Review the current photos, evidence and missing items in the downloaded document. Deleting a project removes its saved files and history.

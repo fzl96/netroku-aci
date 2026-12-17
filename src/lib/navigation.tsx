@@ -18,6 +18,7 @@ import {
   IconClockPlay,
   IconBoxSeam,
   IconShieldLock,
+  IconTemplate,
 } from '@tabler/icons-react'
 
 // ─── Nav structure ────────────────────────────────────────────────────────────
@@ -31,6 +32,7 @@ export type NavChild = {
 type NavItem = {
   href?: string
   label: string
+  sidebarLabel?: string
   icon: React.ReactNode
   children?: NavChild[]
   adminOnly?: boolean
@@ -217,6 +219,37 @@ export const ACI_NAV: NavSection[] = [
     ],
   },
 ]
+
+export const AUTOMATION_NAV: NavSection = {
+  group: 'Automation',
+  items: [
+    {
+      href: '/automation/backup',
+      label: 'Backup Configuration',
+      icon: <IconDatabase size={15} />,
+      adminOnly: true,
+    },
+    {
+      href: '/automation/branch-template',
+      label: 'Branch Configuration Generator',
+      sidebarLabel: 'Branch Configuration',
+      icon: <IconTemplate size={15} />,
+      adminOnly: true,
+    },
+    {
+      href: '/automation/health',
+      label: 'Health Check',
+      icon: <IconHeartbeat size={15} />,
+      adminOnly: true,
+    },
+    {
+      href: '/automation/pm',
+      label: 'Preventive Maintenance',
+      icon: <IconBook size={15} />,
+      adminOnly: true,
+    },
+  ],
+}
 
 export const LEGACY_INFRASTRUCTURE: NavSection = {
   group: 'Infrastructure',

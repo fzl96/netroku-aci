@@ -27,6 +27,21 @@ describe('global search navigation', () => {
     expect(member.some((item) => item.href === '/bridge-domains')).toBe(false)
     expect(member.some((item) => item.href === '/endpoints?apic=host+1')).toBe(true)
     expect(member.some((item) => item.href === '/legacy/endpoints')).toBe(true)
+    expect(member.some((item) => item.href.startsWith('/automation/'))).toBe(false)
+    expect(
+      searchPages('automation', 'admin').flatMap((group) => group.items.map((item) => item.href)),
+    ).toEqual([
+      '/automation/backup',
+      '/automation/branch-template',
+      '/automation/health',
+      '/automation/pm',
+    ])
+    expect(
+      searchPages('health check', 'admin')
+        .flatMap((group) => group.items)
+        .filter((item) => item.href.startsWith('/automation/'))
+        .map((item) => [item.title, item.href]),
+    ).toEqual([['Health Check', '/automation/health']])
     expect(searchPages('users', 'admin').flatMap((group) => group.items)).toHaveLength(1)
     expect(searchPages('users', 'member')).toHaveLength(0)
   })

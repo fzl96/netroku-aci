@@ -1,7 +1,10 @@
 .env
 .env.*
+.env-runtime
 !.env.example
 
 node_modules
 .next
 .git
+automation
+**/__pycache__

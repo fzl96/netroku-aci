@@ -7,6 +7,7 @@ import { SidebarTrigger } from '@/components/ui/sidebar'
 import { useTheme } from './ThemeProvider'
 import { nextBinaryTheme } from './theme-toggle'
 import { useNavigationScope } from './NavigationScopeProvider'
+import { scopeNames } from '@/lib/navigation-scope'
 
 // Global mobile-only top bar. Carries the sidebar trigger (the only way to
 // reach the nav on a phone) plus brand + theme toggle. Hidden on md+ where the
@@ -28,7 +29,7 @@ export function MobileTopBar() {
           className="h-7 w-7 shrink-0"
         />
         <span className="truncate text-[13px] font-semibold tracking-tight text-foreground">
-          Netroku {scope === 'aci' ? 'ACI' : 'Legacy'}
+          Netroku {scopeNames[scope]}
         </span>
       </div>
       <GlobalSearchTrigger mobile />

@@ -1,0 +1,8 @@
+# Only for development with Next.js running directly on the host.
+services:
+  automation:
+    ports:
+      - '127.0.0.1:8091:8091'
+  db:
+    ports:
+      - '127.0.0.1:5432:5432'

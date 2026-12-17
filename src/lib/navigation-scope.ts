@@ -1,4 +1,6 @@
-export type NavigationScope = 'aci' | 'legacy'
+export type NavigationScope = 'aci' | 'legacy' | 'automation'
+
+export const scopeNames = { aci: 'ACI', legacy: 'Legacy', automation: 'Automation' }
 
 // Routes that belong to neither fabric. Physical inventory spans ACI and Legacy
 // hardware alike, so it keeps whichever sidebar the reader arrived with.
@@ -22,9 +24,9 @@ function matchesAny(pathname: string, prefixes: string[]): boolean {
 }
 
 /** The scope a route pins on its own, or `null` for a shared route that
- *  inherits the reader's last scope. Everything outside /legacy and the shared
- *  routes is an ACI page. */
+ *  inherits the reader's last scope. */
 export function explicitScopeForPath(pathname: string): NavigationScope | null {
+  if (matchesSegment(pathname, '/automation')) return 'automation'
   if (matchesSegment(pathname, '/legacy')) return 'legacy'
   if (matchesAny(pathname, SHARED_PREFIXES)) return null
   return 'aci'
@@ -33,11 +35,12 @@ export function explicitScopeForPath(pathname: string): NavigationScope | null {
 export function resolveNavigationScope(pathname: string, cookieScope?: string): NavigationScope {
   const explicitScope = explicitScopeForPath(pathname)
   if (explicitScope) return explicitScope
-  return cookieScope === 'legacy' ? 'legacy' : 'aci'
+  return cookieScope === 'legacy' || cookieScope === 'automation' ? cookieScope : 'aci'
 }
 
 export function targetPathForScope(pathname: string, target: NavigationScope): string {
   if (resolveNavigationScope(pathname) === target) return pathname
+  if (target === 'automation') return '/automation/backup'
   if (matchesAny(pathname, SHARED_PREFIXES)) return pathname
 
   if (target === 'legacy') {

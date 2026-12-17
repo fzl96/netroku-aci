@@ -1,0 +1,12 @@
+Value FLAGS ([G\*+CO~AS(RT)(F)(NA)]+)
+Value VLAN (\d+)
+Value MAC_ADDRESS ([0-9a-fA-F]{4}\.[0-9a-fA-F]{4}\.[0-9a-fA-F]{4})
+Value TYPE (\w+)
+Value AGE ([\d\w/]+)
+Value SECURE ([TF])
+Value NTFY ([TF])
+Value PORTS ([\w\(\)\./:-]+)
+
+Start
+  ^${FLAGS}\s+${VLAN}\s+${MAC_ADDRESS}\s+${TYPE}\s+${AGE}\s+${SECURE}\s+${NTFY}\s+${PORTS} -> Record
+  ^\s+${VLAN}\s+${MAC_ADDRESS}\s+${TYPE}\s+${AGE}\s+${SECURE}\s+${NTFY}\s+${PORTS} -> Record

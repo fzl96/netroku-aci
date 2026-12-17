@@ -39,7 +39,7 @@ node --version
 ## 2. Clone the repository
 
 ```bash
-git clone <repo-url> netroku-aci
+git clone --branch dev https://github.com/fzl96/netroku-aci.git
 cd netroku-aci
 ```
 
@@ -90,16 +90,16 @@ Open `.env` and fill in the values:
 <Tabs items={['Local (Docker)', 'External']}>
   <Tab>
 
-The included Docker Compose file starts a PostgreSQL 17 instance with a named volume for persistence.
+Set `POSTGRES_PASSWORD` in `.env` before starting PostgreSQL for the first time. For local development, bind the database port to localhost.
 
 ```bash
-docker compose up -d
+docker compose -f docker-compose.yml -f docker-compose.local.yml up -d db
 ```
 
-Set `DATABASE_URL` in your `.env` to:
+Replace `REPLACE_ME` with the URL-encoded database password in `.env`. Use host `db` when running the app in Compose.
 
 ```bash
-DATABASE_URL="postgresql://netroku:netroku@localhost:5432/netroku?schema=public"
+DATABASE_URL="postgresql://netroku:REPLACE_ME@localhost:5432/netroku?schema=public"
 ```
 
   </Tab>
@@ -114,7 +114,7 @@ DATABASE_URL="postgresql://<user>:<password>@<host>:<port>/<dbname>?schema=publi
 For example:
 
 ```bash
-DATABASE_URL="postgresql://admin:s3cr3t@db.internal:5432/netroku?schema=public"
+DATABASE_URL="postgresql://admin:REPLACE_ME@db.internal:5432/netroku?schema=public"
 ```
 
 <Callout type="info" title="Network access">

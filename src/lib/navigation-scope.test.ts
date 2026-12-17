@@ -42,6 +42,16 @@ describe('resolveNavigationScope', () => {
 })
 
 describe('targetPathForScope', () => {
+  it('opens Automation from shared pages and keeps it across shared navigation', () => {
+    expect(targetPathForScope('/dashboard', 'automation')).toBe('/automation/backup')
+    expect(targetPathForScope('/legacy/devices', 'automation')).toBe('/automation/backup')
+    expect(resolveNavigationScope('/automation/branch-template', 'legacy')).toBe('automation')
+    expect(resolveNavigationScope('/inventory', 'automation')).toBe('automation')
+    expect(resolveNavigationScope('/automation-other', 'automation')).toBe('aci')
+    expect(targetPathForScope('/automation/backup', 'legacy')).toBe('/legacy/devices')
+    expect(targetPathForScope('/automation/backup', 'aci')).toBe('/apic-hosts')
+  })
+
   it('cross-navigates matching infrastructure pages', () => {
     expect(targetPathForScope('/endpoints', 'legacy')).toBe('/legacy/endpoints')
     expect(targetPathForScope('/interface-health', 'legacy')).toBe('/legacy/interfaces')

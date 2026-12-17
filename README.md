@@ -1,6 +1,22 @@
-# ACI Toolkit
+# Netroku
 
-A Next.js web app for bulk provisioning Cisco ACI access policy and fabric bindings via CSV upload. Built for network engineers who need to stand up port policy and static port bindings without touching the APIC GUI.
+A Next.js web app for Cisco ACI monitoring and provisioning, Legacy monitoring, inventory, and scheduled network automation.
+
+## Netroku Automation
+
+The [in-app administrator guide](content/docs/admin/automation.mdx) covers each workflow. A fresh installation starts with an empty template library and history. Supply your own inventories, branch configurations and private Word templates through the UI. The worker generates a generic Word layout when needed and includes [Cascadia Mono](automation/pm/CascadiaMono-OFL.txt) for evidence images.
+
+Keep credentials, customer files, generated results and the worker database in private storage. Back up the worker data volume and any external backup volumes separately from Git. Keep a protected copy of the encryption key.
+
+Admins can open **Feature scope → Netroku Automation** below Netroku Legacy. **Backup Configuration** supports manual runs and scheduled backups. See the [backup storage README](automation/backup-storage/README.md) for Windows and Docker volume setup.
+
+Use [Branch Configuration Generator](docs/automation.md#branch-configuration-generator) to load a text template, label its parameters, and save branch configurations as downloadable text files.
+
+Open **Automation → Health Check** and upload [one shared device CSV](docs/automation.md#shared-health-check-csv). Use **Run both** to queue both checks or run either platform individually. The ACI and Legacy tabs show separate results on the same page.
+
+Open **Preventive Maintenance** to create a project from a device CSV, add photos and screenshots, collect evidence and generate a Word report. See the [PM workflow and CSV formats](docs/automation.md#pm-projects).
+
+The private Python worker in this repository runs the collectors and schedules. Docker Compose includes it as `automation`. See the [deployment, CSV and storage guide](docs/automation.md) for setup, Webex delivery and change reports.
 
 ## Features
 
@@ -35,7 +51,7 @@ bun --version    # or: node --version
 ### 2. Clone the repository
 
 ```bash
-git clone <repo-url> netroku-aci
+git clone --branch dev https://github.com/fzl96/netroku-aci.git
 cd netroku-aci
 ```
 
@@ -47,7 +63,7 @@ bun install
 
 ### 4. Create the environment file
 
-Copy the example and fill in the values:
+Copy the example file. For a new local database, set `POSTGRES_PASSWORD` and replace `REPLACE_ME` in `DATABASE_URL` with the URL-encoded password. Use host `db` when running the app in Compose.
 
 ```bash
 cp .env.example .env
@@ -55,7 +71,7 @@ cp .env.example .env
 
 | Variable                            | Required          | Purpose                                                                                                                                                                                                                           |
 | ----------------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`                      | yes               | Postgres connection string. For local Docker, use `postgresql://netroku:netroku@localhost:5432/netroku?schema=public`.                                                                                                            |
+| `DATABASE_URL`                      | yes               | Postgres connection string. For local Docker, use `postgresql://netroku:REPLACE_ME@localhost:5432/netroku?schema=public`.                                                                                                            |
 | `BETTER_AUTH_SECRET`                | yes               | Session signing secret. Generate with `openssl rand -hex 32`.                                                                                                                                                                     |
 | `BETTER_AUTH_URL`                   | yes               | Base URL the app is served from (e.g. `http://localhost:3000`).                                                                                                                                                                   |
 | `NEXT_PUBLIC_APP_URL`               | yes               | Public base URL used by the browser.                                                                                                                                                                                              |
@@ -65,10 +81,10 @@ cp .env.example .env
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | yes (for seeding) | First admin account created by the seed script. Password ≥ 8 chars.                                                                                                                                                               |
 | `SCHEDULER_TOKEN`                   | no                | Bearer token the ticker and any external scheduler must send to `POST /api/cron/tick` / `POST /api/cron/resync`. Generate with `openssl rand -hex 32`.                                                                            |
 
-### 5. Start Postgres
+### 5. Start Postgres and the automation worker for local development
 
 ```bash
-docker compose up -d
+docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build db automation
 ```
 
 ### 6. Apply the migrations and generate the Prisma client
@@ -132,7 +148,7 @@ The app never bundles APIC credentials. After signing in:
 
 ## Legacy Device Ingestion
 
-Legacy IOS/NX-OS data is collected outside the Next.js application by the standalone `legacy_sync.py` file in the companion `cli-2` checkout. The web application does not store the collector's SSH login credentials or open SSH sessions to network devices. Saved raw running configurations can contain device-defined credentials and keys; those remain on the backend.
+The Legacy monitoring pages use the standalone `legacy_sync.py` collector in the companion `cli-2` checkout. Its credentials remain with that collector. This ingestion path is independent of Netroku Automation, which stores encrypted inventories in its worker and allows administrators to view backup files. Raw configurations can contain credentials and keys.
 
 ### Server configuration
 

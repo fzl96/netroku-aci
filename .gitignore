@@ -56,3 +56,29 @@ prisma/generated/
 /.source
 # Added by code-review-graph
 .code-review-graph/
+/automation/data/
+/automation/.venv/
+/automation/**/*.csv
+/automation/**/*.csv.*
+/automation/**/*.docx
+/automation/**/*.xlsx
+/automation/**/*.zip
+/automation/**/*.sqlite*
+/automation/pm/*.ttf
+!/automation/pm/CascadiaMono.ttf
+/automation/**/assets2/
+/automation/results/
+/automation/pm/assets/
+/automation/pm/templates/
+/automation/pm/results/
+/automation/pm/*.png
+/automation/pm/*.jpg
+/automation/pm/*.jpeg
+/automation/pm/*.3gp
+# Retired CLI inventory modules in older local workspaces
+/automation/netroku_cli/lib/endpoint/aci.py
+/automation/netroku_cli/lib/endpoint/classic.py
+/automation/netroku_cli/lib/endpoint/utils.py
+/automation/netroku_cli/lib/interface/
+__pycache__/
+.pytest_cache/

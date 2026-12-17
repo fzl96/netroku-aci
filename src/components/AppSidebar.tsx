@@ -44,14 +44,14 @@ import {
 import { cn } from '@/lib/utils'
 import { useApicSelection } from '@/components/ApicSelectionProvider'
 import { useNavigationScope } from '@/components/NavigationScopeProvider'
-import { targetPathForScope } from '@/lib/navigation-scope'
+import { scopeNames, targetPathForScope } from '@/lib/navigation-scope'
 
 // Suppress the full leaf-active treatment (bg pill + left bar) for parent
 // containers — they only need to look "expanded", not "current page".
 const PARENT_ACTIVE_CLS =
   'data-[active=true]:bg-transparent data-[active=true]:before:hidden data-[active=true]:[&>svg:first-child]:text-sidebar-foreground'
 import { IconSun, IconMoon, IconChevronRight, IconChevronDown } from '@tabler/icons-react'
-import { ACI_NAV, LEGACY_INFRASTRUCTURE, type NavChild } from '@/lib/navigation'
+import { ACI_NAV, AUTOMATION_NAV, LEGACY_INFRASTRUCTURE, type NavChild } from '@/lib/navigation'
 import { GlobalSearchTrigger } from '@/components/global-search/search-provider'
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -65,7 +65,13 @@ export function AppSidebar({ role }: { role: 'admin' | 'member' }) {
   const { scope, setScope } = useNavigationScope()
   const { activeId } = useApicSelection()
   const sourceNav =
-    scope === 'aci' ? ACI_NAV : [ACI_NAV[0], LEGACY_INFRASTRUCTURE, ACI_NAV[ACI_NAV.length - 1]]
+    scope === 'aci'
+      ? ACI_NAV
+      : [
+          ACI_NAV[0],
+          scope === 'automation' ? AUTOMATION_NAV : LEGACY_INFRASTRUCTURE,
+          ACI_NAV[ACI_NAV.length - 1],
+        ]
   const nav = sourceNav
     .map((section) => ({
       ...section,
@@ -86,7 +92,7 @@ export function AppSidebar({ role }: { role: 'admin' | 'member' }) {
   }
 
   function handleScopeChange(value: string) {
-    if (value !== 'aci' && value !== 'legacy') return
+    if (value !== 'aci' && value !== 'legacy' && value !== 'automation') return
     setScope(value)
     const target = targetPathForScope(pathname, value)
     if (target !== pathname) router.push(target)
@@ -167,7 +173,7 @@ export function AppSidebar({ role }: { role: 'admin' | 'member' }) {
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              aria-label="Switch infrastructure scope"
+              aria-label="Switch feature scope"
               className="flex w-full items-center gap-3 rounded-lg p-1 text-left transition-colors outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring"
             >
               <Image
@@ -180,10 +186,10 @@ export function AppSidebar({ role }: { role: 'admin' | 'member' }) {
               />
               <div className="min-w-0">
                 <p className="text-[12.5px] leading-none font-semibold tracking-tight text-sidebar-foreground">
-                  Netroku {scope === 'aci' ? 'ACI' : 'Legacy'}
+                  Netroku {scopeNames[scope]}
                 </p>
                 <p className="mt-[5px] text-[10px] leading-none text-sidebar-foreground/55">
-                  Infrastructure view
+                  Feature scope
                 </p>
               </div>
               <IconChevronDown
@@ -194,11 +200,14 @@ export function AppSidebar({ role }: { role: 'admin' | 'member' }) {
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="min-w-52">
-            <DropdownMenuLabel>Infrastructure scope</DropdownMenuLabel>
+            <DropdownMenuLabel>Feature scope</DropdownMenuLabel>
             <DropdownMenuSeparator />
             <DropdownMenuRadioGroup value={scope} onValueChange={handleScopeChange}>
               <DropdownMenuRadioItem value="aci">Netroku ACI</DropdownMenuRadioItem>
               <DropdownMenuRadioItem value="legacy">Netroku Legacy</DropdownMenuRadioItem>
+              {role === 'admin' && (
+                <DropdownMenuRadioItem value="automation">Netroku Automation</DropdownMenuRadioItem>
+              )}
             </DropdownMenuRadioGroup>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -270,7 +279,7 @@ export function AppSidebar({ role }: { role: 'admin' | 'member' }) {
                           }
                         >
                           {item.icon}
-                          <span>{item.label}</span>
+                          <span>{item.sidebarLabel ?? item.label}</span>
                         </Link>
                       </SidebarMenuButton>
                     )}

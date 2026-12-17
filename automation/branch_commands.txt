@@ -1,0 +1,23 @@
+terminal length 0
+show clock
+show inv
+show version
+show run
+show start
+show interface
+show int des
+show int status
+show ip int br
+show int trunk
+show ip bgp sum
+show ip bgp
+show logg
+show cdp nei
+show cdp nei det
+show lldp nei
+show vlan brief
+show ip route
+show mac address
+show mac address-table
+show ip arp
+ter leng default

@@ -1,0 +1,96 @@
+terminal length 0
+show version
+show clock
+show run
+show start
+show interface
+show int status
+show int des
+show int trunk
+show interface brief | include Eth | include up | count
+show interface brief | include Eth | include down | count
+show etherchannel
+show etherchannel sum
+show etherchannel prot
+show etherchannel detail
+show etherchannel port
+show port-channel sum
+show port-channel usage
+show port-channel database
+show port-channel traffic
+show ip int br
+show ip interface brief vrf all
+show cdp nei
+show cdp nei de
+show spanning
+show spanning mst
+show span sum
+show span root
+show span active
+show span active brief
+show span active detail
+show span detail
+show mac address-table
+show mac address
+show ip arp
+show ip arp sum
+show ip arp vrf all
+show vlan br
+show vlan sum
+show vtp status
+show vtp domain
+show standby br
+show hsrp
+show vrrp
+show vrrp br
+show vpc br
+show redundancy
+show redundancy state
+show inv
+show inv raw
+show flash
+show license
+show license usage
+show hardware
+show flash:
+show bootflash:
+dir bootflash:
+dir
+show module
+show env
+show env all
+show env pow
+show env temp
+show system resources
+show processes memory
+show processes memory sorted
+show process memory platform sorted
+show process cpu plat sorted
+show proce cpu
+show process cpu history
+show processes cpu sorted
+show processes cpu detailed process
+show platform health
+show platform cpu packet statistics
+show platform cpu packet statistics all
+show platform cpu packet buffered
+show ip traffic
+show ip route
+show ip route static
+show ip route vrf all
+show ip ospf
+show ip ospf nei
+show ip ospf nei vrf all
+show ip ospf database
+show ip eigrp nei
+show ip eigrp topology
+show ip bgp sum
+show ip dhcp pool
+show ip dhcp database
+show ip dhcp server statistics
+show vlan private-vlan
+show lldp ne
+show switch
+show endpoints
+show logg
+term default le

@@ -10,7 +10,7 @@ import { ApicSelectionProvider } from '@/components/ApicSelectionProvider'
 import { NavigationScopeProvider } from '@/components/NavigationScopeProvider'
 import { cookies } from 'next/headers'
 import { APP_MAIN_CLS } from '@/lib/ui-classes'
-import type { NavigationScope } from '@/lib/navigation-scope'
+import { resolveNavigationScope } from '@/lib/navigation-scope'
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const session = await getSession()
@@ -25,8 +25,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     console.error('[apic-hosts] failed to load hosts for the app shell', error)
   }
   const cookieStore = await cookies()
-  const initialScope: NavigationScope =
-    cookieStore.get('netroku_scope')?.value === 'legacy' ? 'legacy' : 'aci'
+  const remembered = resolveNavigationScope('/', cookieStore.get('netroku_scope')?.value)
+  const initialScope = remembered === 'automation' && role !== 'admin' ? 'aci' : remembered
 
   return (
     <TooltipProvider>

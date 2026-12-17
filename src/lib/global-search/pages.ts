@@ -1,11 +1,11 @@
-import { ACI_NAV, LEGACY_INFRASTRUCTURE, type NavChild } from '@/lib/navigation'
+import { ACI_NAV, AUTOMATION_NAV, LEGACY_INFRASTRUCTURE, type NavChild } from '@/lib/navigation'
 import type { SearchGroup, SearchResult } from './types'
 import { normalizeSearchQuery, SEARCH_LIMIT, searchHref } from './types'
 
 export function searchPages(query: string, role: string, apicId?: string): SearchGroup[] {
   const needle = normalizeSearchQuery(query)
   const groups: SearchGroup[] = []
-  for (const section of [...ACI_NAV, LEGACY_INFRASTRUCTURE]) {
+  for (const section of [...ACI_NAV, LEGACY_INFRASTRUCTURE, AUTOMATION_NAV]) {
     const legacy = section === LEGACY_INFRASTRUCTURE
     const label = legacy ? 'Legacy pages' : section.group ? `${section.group} pages` : 'Pages'
     const items: SearchResult[] = []

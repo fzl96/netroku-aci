@@ -33,6 +33,7 @@ services:
       TRUSTED_ORIGINS: ${TRUSTED_ORIGINS}
       SECURE_COOKIES: ${SECURE_COOKIES:-true}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+      AUTOMATION_URL: http://automation:8091
       SCHEDULER_TOKEN: ${SCHEDULER_TOKEN}
       LEGACY_INGEST_TOKEN: ${LEGACY_INGEST_TOKEN:-}
       INVENTORY_WORKER_STALE_AFTER_SECONDS: ${INVENTORY_WORKER_STALE_AFTER_SECONDS:-1200}
@@ -54,6 +55,21 @@ services:
       timeout: 5s
       retries: 12
       start_period: 15s
+
+  automation:
+    build: ./automation
+    restart: unless-stopped
+    environment:
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+      AUTOMATION_TIMEZONE: ${AUTOMATION_TIMEZONE:-Asia/Jakarta}
+      AUTOMATION_BACKUP_ROOTS: /backups
+      BACKUP_WEBEX_TOKEN: ${BACKUP_WEBEX_TOKEN:-}
+      BACKUP_WEBEX_ROOM_ID: ${BACKUP_WEBEX_ROOM_ID:-}
+      HEALTH_WEBEX_TOKEN: ${HEALTH_WEBEX_TOKEN:-}
+      HEALTH_WEBEX_ROOM_ID: ${HEALTH_WEBEX_ROOM_ID:-}
+    volumes:
+      - netroku-automation:/data
+      - ${AUTOMATION_BACKUP_VOLUME:-netroku-backups}:/backups
 
   scheduler:
     build:
@@ -92,3 +108,5 @@ services:
 
 volumes:
   netroku-pgdata:
+  netroku-automation:
+  netroku-backups:
