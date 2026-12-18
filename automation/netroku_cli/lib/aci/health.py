@@ -1,4 +1,5 @@
 import re
+from concurrent.futures import ThreadPoolExecutor
 from openpyxl import Workbook
 from netroku_cli.lib.aci import aci_client
 from typing import Dict, List
@@ -245,7 +246,7 @@ class ACIHealthChecker:
                 )
         return interfaces
 
-    def run_health_check(self, devices, output_path, progress=None, task=None):
+    def run_health_check(self, devices, output_path, progress=None, task=None, workers=1):
         all_apic = []
         all_nodes = []
         all_faults = []
@@ -254,7 +255,8 @@ class ACIHealthChecker:
         all_drop = []
         all_output = []
 
-        for name, dev in devices.items():
+        def collect(pair):
+            name, dev = pair
             apic_ip = dev["host"]
             username = dev["username"]
             password = dev["password"]
@@ -314,14 +316,6 @@ class ACIHealthChecker:
                 for e in output_errors:
                     e["site"] = name
 
-                all_apic.extend(apic_nodes)
-                all_nodes.extend(leaf_spine_nodes)
-                all_faults.extend(faults)
-                all_fcs.extend(fcs_errors)
-                all_crc.extend(crc_errors)
-                all_drop.extend(drop_errors)
-                all_output.extend(output_errors)
-
                 # Print Generic Report
                 self.print_generic_report(
                     name, fabric_health, apic_nodes, leaf_spine_nodes
@@ -331,8 +325,25 @@ class ACIHealthChecker:
                     f"[green]✓ Health check completed for {name}[/green]"
                 )
 
+                return apic_nodes, leaf_spine_nodes, faults, fcs_errors, crc_errors, drop_errors, output_errors
             except Exception as e:
-                self.console.print(f"[red]Error checking health for {name}: {e}[/red]")
+                self.console.print(f"[red]Error checking health for {name}: {type(e).__name__}[/red]")
+                return None
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for result in pool.map(collect, devices.items()):
+                if result is None:
+                    continue
+                apic_nodes, leaf_spine_nodes, faults, fcs_errors, crc_errors, drop_errors, output_errors = result
+                all_apic.extend(apic_nodes)
+                all_nodes.extend(leaf_spine_nodes)
+                all_faults.extend(faults)
+                all_fcs.extend(fcs_errors)
+                all_crc.extend(crc_errors)
+                all_drop.extend(drop_errors)
+                all_output.extend(output_errors)
+
+
 
         wb = Workbook()
         if wb.active:

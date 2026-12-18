@@ -16,7 +16,7 @@ from jinja2 import nodes
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 from PIL import Image
 from settings import ZONE, Invalid, roots
-from pm.projects import photo_path, MANUAL
+from pm.projects import photo_path, MANUAL, REPORT_VALUES
 
 SLOTS = {
     "pic_uptime": "show_version",
@@ -154,6 +154,44 @@ def validate_template(data):
         ) from exc
 
 
+def template_fields(base):
+    path = template_path(base)
+    if not path:
+        return FIELDS - {"loc"}
+    doc = ReportTemplate(path)
+    doc.init_docx()
+    return set(re.findall(r"dev\.(\w+)", doc.patch_xml(doc.get_xml()))) & FIELDS
+
+
+def missing_fields(item, fields, source):
+    stats = {**(item["stats"] or {}), **item.get("overrides", {})}
+    missing = []
+    for field in sorted(fields - {"state", "no"}):
+        if field in SLOTS:
+            name = SLOTS[field]
+            names = [name]
+            if name == "ip_ospf_neigh_vrf" and "pic_ospf_neighbor" not in fields:
+                names.append("ip_ospf_neigh")
+            value = item["manual"].get(name) or (
+                source
+                and any((source / item["id"] / (n + ".png")).is_file() for n in names)
+            )
+        else:
+            key = {
+                "loc": "location",
+                "pic_fisik_depan": "front",
+                "pic_fisik_belakang": "back",
+            }.get(field, field)
+            value = item.get(key, stats.get(key))
+        if (
+            value is None
+            or value is False
+            or str(value).strip().lower() in ("", "-", "n/a", "unknown")
+        ):
+            missing.append(field)
+    return missing
+
+
 def render(config, source, out):
     template = template_path(out.parent)
     doc = ReportTemplate(template or generic_template())
@@ -173,17 +211,21 @@ def render(config, source, out):
         return InlineImage(doc, str(path), width=Inches(width))
 
     items = []
-    for device in config["devices"]:
+    for position, device in enumerate(config["devices"], 1):
         key = device["id"]
-        stats = summary.get(key, {})
+        stats = {**summary.get(key, {}), **device.get("overrides", {})}
         item = {
             **device,
+            "no": str(position),
             "loc": device["location"],
-            "state": stats.get("state", "Not collected"),
+            "state": stats.get(
+                "state",
+                "Manual evidence" if device.get("overrides") else "Not collected",
+            ),
         }
         if stats.get("missing"):
             item["state"] += " · Missing evidence: " + ", ".join(stats["missing"])
-        for field in ("cpu", "mem", "storage", "version", "uptime"):
+        for field in REPORT_VALUES:
             item[field] = stats.get(field, "N/A")
         for slot, name in SLOTS.items():
             path = source / key / (name + ".png") if source else None

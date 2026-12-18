@@ -126,7 +126,7 @@ def get_output_errors(cookies, apic_ip):
     return r.json().get("imdata", [])
 
 def get_output_path_ep(cookies, apic_ip):
-    url = f"https://{apic_ip}/api/node/class/fabricPathEp.json?rsp-subtree=children&rsp-subtree-class=fabricRsPathToIf"
+    url = f"https://{apic_ip}/api/node/class/fabricPathEp.json"
     r = requests.get(url, cookies=cookies, verify=False, timeout=120, allow_redirects=False)
     r.raise_for_status()
     # console.print(f"[green]✓ Path endpoint data retrieved from {apic_ip}.[/green]")

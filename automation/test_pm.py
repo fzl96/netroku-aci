@@ -162,6 +162,38 @@ def test_partial_evidence(platform, tmp_path, monkeypatch):
     assert (folder / "show_logg.png").is_file()
 
 
+def test_optional_report_values(client):
+    url = create(client)
+    target = url + "&device=0001-SW1"
+
+    def save(values):
+        return client.post(target, json={"action": "report-values", "values": values})
+
+    assert save({"hostname": "wrong"}).status_code == 400
+    assert (
+        save(
+            {"cpu": "0%", "mem": " ", "version": "A & B v2", "storage": "120 GB"}
+        ).status_code
+        == 200
+    )
+    first, second = client.get(url).json["devices"]
+    assert first["overrides"] == {
+        "cpu": "0%",
+        "version": "A & B v2",
+        "storage": "120 GB",
+    }
+    assert "cpu" not in first["gaps"] and "mem" in first["gaps"]
+    assert "cpu" in second["gaps"]
+    assert client.post(url, json={"action": "report"}).status_code == 200
+    job = service.tick(time.time())
+    service.run_job(job)
+    report = client.get(url + "&id=" + job + "&file=0")
+    xml = Document(BytesIO(report.data))._element.xml
+    assert "0%" in xml and "120 GB" in xml and "A &amp; B v2" in xml and "N/A" in xml
+    assert save({"cpu": ""}).status_code == 200
+    assert "cpu" in client.get(url).json["devices"][0]["gaps"]
+
+
 def test_photo_only_report(client):
     url = create(client)
     image = BytesIO()
@@ -224,6 +256,11 @@ def test_manual_evidence_and_template(client):
             == 200
         )
     detail = client.get(url).json
+    assert detail["devices"][0]["gaps"] == []
+    assert detail["devices"][1]["gaps"] == ["pic_version"]
+    assert client.post(
+        target + "&photo=environment_fan&ext=png&import=1", data=photo.getvalue()
+    ).json["skipped"]
     assert all(detail["devices"][0]["manual"].values())
     assert not any(detail["devices"][1]["manual"].values())
     assert client.post(url, json={"action": "report"}).status_code == 200
@@ -281,3 +318,223 @@ def test_pm_jobs(client, monkeypatch):
     for expected in ("A &amp; B", "21%", "Photo pending", "Not collected", "Collected"):
         assert expected in text
     assert "sample-secret" not in text
+
+
+def test_edit_device(client):
+    url = create(client)
+    photo = upload(client, url)
+    content = client.get(photo).data
+    client.post(url, json={"action": "credentials", "credentials": LOGIN})
+    target = url + "&device=0001-SW1"
+    fields = dict(
+        hostname="SW1",
+        ip="192.0.2.1",
+        rack="G6",
+        ru="32",
+        location="HQ",
+        pn="C9500",
+        sn="new",
+    )
+    body = {"action": "edit-device", "fields": fields}
+    assert client.post(target, json=body).status_code == 200
+    device = client.get(url).json["devices"][0]
+    assert device["ready"] and device["rack"] == "G6"
+    for ip in ("bad", "192.0.2.2"):
+        fields["ip"] = ip
+        assert client.post(target, json=body).status_code == 400
+    fields.update(hostname="SW3", ip="192.0.2.3")
+    assert client.post(target, json=body).json["unlinked"]
+    device = client.get(url).json["devices"][0]
+    assert not device["ready"] and fields.items() <= device.items()
+    assert client.get(photo).data == content
+
+
+def test_device_membership(client):
+    url = create(client)
+    photo = upload(client, url)
+    client.post(url, json={"action": "credentials", "credentials": LOGIN})
+    fields = dict(
+        hostname="SW1", ip="192.0.2.1", rack="G6", ru="32", location="", pn="", sn=""
+    )
+    add = {"action": "add-device", "fields": fields}
+    remove = {"action": "remove-device"}
+    assert client.post(url, json=add).status_code == 400
+    target = url + "&device=0001-SW1"
+    assert client.post(target, json=remove).status_code == 200
+    assert client.get(url).json["devices"][0]["no"] == "1"
+    assert client.post(target, json=remove).status_code == 400
+    assert client.get(photo).status_code == 400
+    assert client.post(url, json={"action": "collect", "workers": 1}).status_code == 400
+    key = client.post(url, json=add).json["deviceId"]
+    other, added = client.get(url).json["devices"]
+    assert other["id"] == "0002-SW1"
+    assert [other["no"], added["no"]] == ["1", "2"]
+    assert added["id"] == key != "0001-SW1"
+    assert not added["front"] and not added["ready"]
+    assert fields.items() <= added.items()
+    for device in (other, added):
+        assert (
+            client.post(url + "&device=" + device["id"], json=remove).status_code == 200
+        )
+    assert client.get(url).json["devices"] == []
+    assert client.post(url, json={"action": "report"}).status_code == 400
+    fields["ip"] = ""
+    assert client.post(url, json=add).status_code == 200
+    assert len(client.get(url).json["devices"]) == 1
+
+
+def test_abort_pm(client, monkeypatch):
+    url = create(client)
+    other = create(client)
+    client.post(url, json={"action": "report"})
+    job = client.get(url).json["jobs"][0]["id"]
+    abort = {"action": "abort", "job": job}
+    assert client.post(other, json=abort).status_code == 400
+    assert client.post(url, json=abort).status_code == 200
+    assert client.get(url).json["jobs"][0]["status"] == "aborted"
+    assert service.tick(time.time()) is None
+    client.post(url, json={"action": "credentials", "credentials": LOGIN})
+    client.post(url, json={"action": "collect", "workers": 1})
+    job = service.tick(time.time())
+    assert client.post(url, json={"action": "abort", "job": job}).status_code == 200
+    assert client.post(url, json={"action": "report"}).status_code == 409
+    service.finish(job, {"status": "success"})
+    with service.database() as db:
+        assert (
+            db.execute("SELECT status FROM runs WHERE id=?", (job,)).fetchone()[0]
+            == "aborting"
+        )
+
+    monkeypatch.setattr(service.time, "sleep", lambda _: None)
+    monkeypatch.setattr(
+        service.os, "_exit", lambda code: (_ for _ in ()).throw(SystemExit(code))
+    )
+    with pytest.raises(SystemExit):
+        service.watch_abort(job)
+
+
+def test_merge_scopes_and_carry_forward(client, monkeypatch):
+    url = create(client)
+    second = LOGIN.replace("192.0.2.1,", "192.0.2.2,")
+
+    def credentials(csv, mode):
+        assert (
+            client.post(
+                url, json=dict(action="credentials", credentials=csv, mode=mode)
+            ).status_code
+            == 200
+        )
+
+    credentials(LOGIN, "merge")
+    credentials(second, "merge")
+    assert all(d["ready"] for d in client.get(url).json["devices"])
+    calls = []
+
+    def fake(login, folder, only):
+        calls.append((folder.name, only))
+        if folder.name == "0002-SW1" and len(calls) < 3:
+            return {"state": "Connection failed"}
+        folder.mkdir()
+        for name in only or capture.device_checks(login):
+            if len(calls) == 1 and name == "proc_mem":
+                continue
+            Image.new("RGB", (5, 5), "green").save(folder / (name + ".png"))
+        return dict(
+            state="Collected",
+            cpu="11%",
+            mem="20%",
+            storage="5 GB",
+            version="v1",
+            uptime="2 days",
+        )
+
+    monkeypatch.setattr(capture, "capture", fake)
+
+    def collect(scope, selected=None):
+        assert (
+            client.post(
+                url,
+                json=dict(action="collect", scope=scope, selected=selected, workers=1),
+            ).status_code
+            == 200
+        )
+        job = service.tick(time.time())
+        service.run_job(job)
+        return client.get(url).json["devices"]
+
+    collect("selected", ["0001-SW1"])
+    assert calls == [("0001-SW1", None)]
+    collect("selected", ["0002-SW1"])
+    collect("failed")
+    assert calls[2] == ("0002-SW1", None)
+    detail = collect("missing")
+    assert calls[3:] == [("0001-SW1", ["proc_mem"])]
+    assert not any(d["retry"] for d in detail)
+    assert (
+        client.post(
+            url, json=dict(action="collect", scope="missing", workers=1)
+        ).status_code
+        == 400
+    )
+    monkeypatch.setattr(
+        capture, "capture", lambda *args: {"state": "Connection failed"}
+    )
+    detail = collect("selected", ["0001-SW1"])
+    assert detail[0]["stats"]["cpu"] == "11%" and not detail[0]["retry"]
+    assert detail[1]["stats"]["state"] == "Collected"
+    credentials(second, "replace")
+    assert [d["ready"] for d in client.get(url).json["devices"]] == [False, True]
+
+
+def test_migration(client, monkeypatch):
+    monkeypatch.setattr(capture, "connect_to_device", lambda device: Device())
+    url = create(client)
+    front = upload(client, url)
+    png = client.get(front).data
+    target = url + "&device=0002-SW1"
+    assert (
+        client.post(target + "&photo=show_version_gui&ext=png", data=png).status_code
+        == 200
+    )
+    values = dict(cpu="17%", mem="50%", storage="2 GB", version="ABC", uptime="4 days")
+    assert (
+        client.post(
+            target, json=dict(action="report-values", values=values)
+        ).status_code
+        == 200
+    )
+    client.post(url, json=dict(action="credentials", credentials=LOGIN))
+    client.post(url, json=dict(action="collect", workers=1))
+    service.run_job(service.tick(time.time()))
+    response = client.get(url + "&export=evidence")
+    assert response.status_code == 200
+    archive = response.data
+    assert b"sample-secret" not in archive and b"logins" not in archive
+
+    def restore(data):
+        first = client.post(URL + "&chunk=0", data=data[:20]).json["upload"]
+        assert (
+            client.post(URL + "&chunk=20&upload=" + first, data=data[20:]).status_code
+            == 200
+        )
+        return client.post(
+            URL, json=dict(action="restore", size=len(data), upload=first)
+        )
+
+    assert restore(archive[:-50]).status_code == 400
+    assert len(client.get(URL).json["projects"]) == 1
+    restored = restore(archive)
+    assert restored.status_code == 201, restored.json
+    dest = URL + "&project=" + restored.json["id"]
+    first, second = client.get(dest).json["devices"]
+    assert not first["ready"] and first["stats"]["cpu"] == "21%"
+    assert first["id"] != "0001-SW1" and first["front"] and not second["front"]
+    assert second["manual"]["show_version_gui"] and second["overrides"] == values
+    assert client.get(dest + "&device=" + first["id"] + "&photo=front").data == png
+    assert client.post(dest, json=dict(action="report")).status_code == 200
+    job = service.tick(time.time())
+    service.run_job(job)
+    doc = Document(BytesIO(client.get(dest + "&id=" + job + "&file=0").data))
+    assert len(doc.inline_shapes) >= 4
+    assert all(v in doc._element.xml for v in values.values())
+    assert client.get(url).json["devices"][0]["ready"]

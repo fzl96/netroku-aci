@@ -94,7 +94,7 @@ def initialize():
         """)
         db.execute(
             """UPDATE runs SET status='failed',finished=?,result=?
-            WHERE status='running'""",
+            WHERE status IN ('running','aborting')""",
             (time.time(), json.dumps({"error": "Worker restarted during collection."})),
         )
 
@@ -111,7 +111,7 @@ def initialize():
 
 def active(db, feature):
     return db.execute(
-        "SELECT id FROM runs WHERE feature=? AND status IN ('queued','running')",
+        "SELECT id FROM runs WHERE feature=? AND status IN ('queued','running','aborting')",
         (feature,),
     ).fetchone()
 
@@ -234,6 +234,24 @@ def tick(now):
             return row["id"]
 
 
+def watch_abort(identifier):
+    # Runs only inside the isolated job process, including on Windows where
+    # terminating the virtualenv launcher may leave its Python child running.
+    while True:
+        time.sleep(0.5)
+        try:
+            with database() as db:
+                row = db.execute(
+                    "SELECT status FROM runs WHERE id=?", (identifier,)
+                ).fetchone()
+            if row and row["status"] == "aborting":
+                os._exit(2)
+            if not row or row["status"] != "running":
+                return
+        except sqlite3.OperationalError:
+            continue
+
+
 def worker():
     while True:
         try:
@@ -255,6 +273,11 @@ def worker():
                     message = "Collection exceeded six hours."
                 except (OSError, subprocess.CalledProcessError):
                     pass
+                with database(True) as db:
+                    db.execute(
+                        "UPDATE runs SET status='aborted',finished=? WHERE id=? AND status='aborting'",
+                        (time.time(), identifier),
+                    )
                 # Only affects jobs that did not reach their own finish().
                 finish(identifier, {"status": "failed", "error": message})
                 continue
@@ -348,7 +371,11 @@ def save_profiles(db, feature, body, config, now):
                 values = {
                     **body,
                     "uploads": {},
-                    "workers": {target: body["workers"].get(group, 10)},
+                    "workers": {
+                        target: body["workers"].get(
+                            target, body["workers"].get(group, 10)
+                        )
+                    },
                 }
                 initial = configure(key, values, {"devices": {target: devices}})
                 db.execute(
@@ -381,7 +408,7 @@ def save_profiles(db, feature, body, config, now):
                 }, 409
             other = get_config(db, key)
             if other:
-                # Keep the other platform's schedule, next due time, workers and Webex.
+                # Keep the other platform's schedule, next due time and Webex.
                 other["devices"] = updated
                 db.execute(
                     "UPDATE profiles SET config=? WHERE feature=?",
@@ -395,6 +422,24 @@ def save_profiles(db, feature, body, config, now):
                     "INSERT INTO profiles VALUES(?,?,NULL)", (key, encrypt(key, other))
                 )
     config = configure(feature, body, config)
+    if feature in HEALTH_GROUPS:
+        other_key = next(key for key in HEALTH_GROUPS if key != feature)
+        other_group = HEALTH_GROUPS[other_key]
+        other_config = get_config(db, other_key)
+        if other_group in body["workers"] and other_config:
+            count = body["workers"][other_group]
+            if type(count) is not int or not 1 <= count <= 100:
+                raise Invalid("Choose 1-100 workers per platform.")
+            if other_config["workers"][other_group] != count:
+                if active(db, other_key):
+                    raise Invalid(
+                        "Wait for the other health check to finish before changing its worker count."
+                    )
+                other_config["workers"][other_group] = count
+                db.execute(
+                    "UPDATE profiles SET config=? WHERE feature=?",
+                    (encrypt(other_key, other_config), other_key),
+                )
     db.execute(
         "INSERT OR REPLACE INTO profiles VALUES(?,?,?)",
         (feature, encrypt(feature, config), next_due(config, now)),
@@ -471,6 +516,10 @@ def work():
             other = next(key for key in HEALTH_GROUPS if key != feature)
             other_config = get_config(db, other)
             health = dict(
+                healthWorkers={
+                    HEALTH_GROUPS[k]: v.get("workers", {}).get(HEALTH_GROUPS[k], 10)
+                    for k, v in [(feature, config), (other, other_config)]
+                },
                 healthCounts={
                     key: len(value.get("devices", {}).get(HEALTH_GROUPS[key], []))
                     for key, value in [(feature, config), (other, other_config)]
@@ -551,6 +600,7 @@ def monthly_history(db, feature, month):
 if __name__ == "__main__":
     os.umask(0o077)
     if len(sys.argv) == 2:
+        threading.Thread(target=watch_abort, args=(sys.argv[1],), daemon=True).start()
         run_job(sys.argv[1])
     else:
         from waitress import serve

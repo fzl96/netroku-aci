@@ -31,6 +31,7 @@
     "cmdk": "^1.1.1",
     "date-fns": "^4.1.0",
     "embla-carousel-react": "^8.6.0",
+    "fflate": "0.8.2",
     "fumadocs-core": "^16.11.4",
     "fumadocs-mdx": "^15.1.1",
     "fumadocs-ui": "^16.11.4",

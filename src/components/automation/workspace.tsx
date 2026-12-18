@@ -47,6 +47,17 @@ function Summary({ run }: { run: Detail }) {
           </div>
         ))}
       </div>
+      {!!run.snapshotWarnings?.length && (
+        <div className={warning}>
+          <strong>Incomplete comparison snapshot</strong>
+          <p>
+            Health results are shown separately. This run cannot be used as a comparison baseline.
+          </p>
+          {run.snapshotWarnings.map((message, i) => (
+            <p key={i}>{message}</p>
+          ))}
+        </div>
+      )}
       <div className="grid gap-4 p-5 sm:grid-cols-2">
         {groups.map(([name, c]) => (
           <div key={name} className="space-y-2">

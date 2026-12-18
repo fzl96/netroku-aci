@@ -43,11 +43,13 @@ The backup description can be empty. The worker converts historical `HO/` prefix
 
 1. Open **Netroku Automation → Health Check** and download the CSV template. The first upload can contain both platforms or just one.
 2. Include one row per device. As in the CLI, any device type containing `apic` (case insensitive) goes to ACI, including `cisco_apic`. Other types, such as `cisco_ios` and `cisco_nxos`, go to Legacy. Keep hostnames distinct within the first 31 characters on each platform.
-3. Set the workers, schedule and Webex options once for all platforms in the first upload. Choose **Manual only** to start runs yourself.
+3. Set **ACI workers** and **Legacy workers** independently (1–100). Initial schedule and Webex options apply to both platforms in the first upload. Choose **Manual only** to start runs yourself.
 4. Select the **ACI** or **Legacy** tab to see its reports, comparisons and history. **Run both** queues both platforms when both have devices. The worker runs the two jobs sequentially. You can also run just the selected platform.
-5. For later edits, select a tab and choose **Settings**. Workers, schedule and Webex changes apply to the selected platform. A mixed CSV replaces both inventories. For a single-platform file, use that platform’s tab. Blank file inputs keep existing devices. Invalid rows or a busy target cancel the entire import. A second platform added later begins in manual mode.
+5. For later edits, select a tab and choose **Settings**. Both worker limits are editable together. Schedule and Webex changes apply to the selected platform. A mixed CSV replaces both inventories. For a single-platform file, use that platform’s tab. Blank file inputs keep existing devices. Invalid rows or a busy target cancel the entire import. A second platform added later begins in manual mode.
 
 ## Results and comparisons
+
+ACI workers limit parallel sites for both snapshot collection and health reporting. **Snapshots saved** counts sites available for comparison. Incomplete snapshots produce a warning and cannot become a comparison baseline. A run with health results but incomplete snapshots is marked partial.
 
 - **Backup Configuration** writes a timestamp and unique ID for each run, then separate DC, HO, Branch and APIC directories. Command lists live in `automation/commands.txt` and `branch_commands.txt`. The worker records command warnings and treats unavailable running configs as failures. It downloads the latest existing APIC DailyAutoBackup snapshot. ZIPs group DC/HO/APIC separately from branches. Failed targets appear in `failed-hosts.xlsx`. Filter by site or device, select a text file and choose **Compare**. The previous matching path is preselected when available. You can change the reference run and file independently, including two files in the same run. Unified diffs support up to 8 MiB per file. Download archives to open them.
 - **Run history** groups backups, health checks and PM project runs by month, then by days 1–7, 8–14, 15–21 and 22 through the end of the month.
@@ -87,12 +89,26 @@ From `automation` with the worker environment activated, install `pytest` and ru
 
 Open **Feature scope → Netroku Automation → Preventive Maintenance** as an administrator. Each project has its own device list, photos, encrypted login settings and run history. All administrators share these projects. Opening a project or saving a CSV does not contact devices.
 
-1. Choose **New project**, enter a name and upload a `make_pm` devices CSV. Use **Download template** for a blank header. Only `Hostname` is required. Include `IP` to distinguish devices with the same name. Every row gets a separate folder, even when names repeat. Create another project for a new maintenance period or a revised inventory.
-2. Select a device and drop a file on **Front** or **Back**, or click the target to browse. Search by hostname, IP, location or serial number. The **Missing photos** filter shows devices that still need a photo. The worker accepts JPG, JPEG, PNG or 3GP up to 32 MiB per file and still images up to 40 megapixels. It extracts the first video frame, corrects image orientation and saves PNGs up to 2048 pixels on the longest side as `physical-front.png` and `physical-back.png`. Keep originals separately. A replacement changes future reports only.
-3. For live evidence, use **Add credentials → Save and match**. A subsequent upload replaces this project's saved logins. Review unmatched rows before starting. Match by hostname (case insensitive) and IPv4 address where supplied. Duplicate matches are flagged and skipped. A device with a different IP or no matching login stays available for photos and reporting.
+1. Choose **New project**, enter a name and upload a `make_pm` devices CSV. Use **Download template** for a blank header. Only `Hostname` is required. Include `IP` to distinguish devices with the same name. Every row gets a separate folder, even when names repeat. Create another project for a new maintenance period or use **Edit device** to update a row in place. Hostname or IP changes unlink saved credentials for that row. After an RMA, replace photos and refresh evidence before generating reports.
+2. Select a device and drop a file on **Front** or **Back**, or click the target to browse. Search by hostname, IP, location, model, serial number, rack or RU. Use `rack:G6 ru:32` for exact placement. The **Missing photos** filter shows devices that still need a photo. The worker accepts JPG, JPEG, PNG or 3GP up to 32 MiB per file and still images up to 40 megapixels. It extracts the first video frame, corrects image orientation and saves PNGs up to 2048 pixels on the longest side as `physical-front.png` and `physical-back.png`. Keep originals separately. A replacement changes future reports only.
+3. For live evidence, use **Add credentials → Save and match**. **Merge matching devices** updates only matched logins. **Replace all credentials** drops logins omitted from the upload. Review unmatched rows before starting. Match by hostname (case insensitive) and IPv4 address where supplied. Duplicate matches are flagged and skipped. A device with a different IP or no matching login stays available for photos and reporting.
 4. Choose 1–15 workers and select **Collect evidence** to run the matched devices once. Progress and downloads appear under **Evidence and reports**. The ZIP contains command images and a summary. Collection status indicates whether the worker captured evidence. Review the output to assess device health.
 5. Choose **Generate Word report** to combine the latest collection summary and images with current photos. You can generate a photo-only report before collection. Expand **Word template** to download, change or restore the project's template. Review any fixed dates, inventory tables and status statements before distribution. Previous downloads remain available until the project is deleted.
 6. For UCS, NDO, NDI and other manual devices, use **Manual evidence** to paste or upload individual screenshots. See the [template and evidence guide](../automation/pm/README.md#changing-templates-and-evidence) for available slots and template priority.
+
+### Collection scope and inventory export
+
+**All matched devices** runs every supported check on devices with credentials. **Selected devices** uses checkboxes beside each device and keeps selections across searches. **Failed devices only** retries failed connections and fully failed collections. **Missing evidence only** requests missing automatic screenshots and the commands needed to fill missing report statistics. It skips manual-only fields and physical photos.
+
+Each collection ZIP combines the new captures with retained automatic evidence, including earlier values when retries fail. Entries can therefore have different collection times. Imported images and manual values remain separate and take precedence in Word reports.
+
+**Export devices CSV** downloads all current devices in project order, including CPU, RAM and storage where available. Credentials, photos and project history are excluded. The New Project importer reads inventory fields only.
+
+### Manage devices without another CSV
+
+Use **Add device** below the project header, enter a hostname and any available inventory details, then save. The project selects the new device and clears the search and filter. You can add photos immediately. For automated collection, merge the new credentials into the project.
+
+Select a device and choose **Remove device** beside **Edit device**. Check the device number and IP before confirming. Removal clears its login and excludes it from future collections and reports. Existing files remain on disk until project deletion. Re-adding a device creates a new folder with empty photo slots. An empty project can accept new devices.
 
 ### PM CSV formats
 

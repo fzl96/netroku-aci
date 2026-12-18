@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { RunHistory } from './run-history'
 import Image from 'next/image'
+import Papa from 'papaparse'
 import {
   IconArrowLeft,
   IconCamera,
@@ -38,6 +39,14 @@ const evidenceSlots = {
   ping_gw: 'Gateway ping',
   ip_int_br: 'IP interfaces',
   proc_cpu: 'CPU usage',
+  system_resources: 'System resources',
+  proc_mem: 'Memory usage',
+  isis_adjacency: 'IS-IS adjacency',
+  ip_ospf_neigh_vrf: 'OSPF neighbors (VRF)',
+  ip_ospf_neigh: 'OSPF neighbors',
+  ip_int_br_vrf: 'IP interfaces (VRF)',
+  ip_bgp: 'BGP summary',
+  environment_fan: 'Fans',
   disk_usage: 'Disk usage',
   environment_power: 'Power and environment',
   show_logg: 'Logs',
@@ -54,11 +63,446 @@ type Device = {
   location: string
   rack: string
   ru: string
+  gaps?: string[]
+  retry?: string[]
   ready: boolean
   ambiguous: boolean
   front: string
   back: string
-  stats?: { state: string; cpu?: string; mem?: string; storage?: string; missing?: string[] }
+  overrides?: Partial<Record<Metric, string>>
+  stats?: { state: string; missing?: string[] } & Partial<Record<Metric, string>>
+}
+const metrics = {
+  cpu: 'CPU',
+  mem: 'Memory',
+  storage: 'Storage',
+  version: 'Version',
+  uptime: 'Uptime',
+}
+type Metric = keyof typeof metrics
+
+function ReportValues({
+  device,
+  url,
+  busy,
+  refresh,
+}: {
+  device: Device
+  url: string
+  busy: boolean
+  refresh: () => void
+}) {
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const count = Object.keys(device.overrides ?? {}).length
+  return (
+    <details className="border-t pt-4 text-sm">
+      <summary className="cursor-pointer font-medium">
+        Manual Word values (optional) · {count} saved
+      </summary>
+      <p className="my-3 text-xs text-muted-foreground">
+        Enter values with units as they should appear in Word. Saved values override future
+        collections. Clear a field and save to use the collected value again. Missing values never
+        block a report.
+      </p>
+      <form
+        className="space-y-3"
+        onSubmit={async (e) => {
+          e.preventDefault()
+          const values = Object.fromEntries(new FormData(e.currentTarget))
+          setSaving(true)
+          setError('')
+          try {
+            await post(url + '&device=' + encodeURIComponent(device.id), {
+              action: 'report-values',
+              values,
+            })
+            toast.success('Word values saved for ' + device.hostname)
+            refresh()
+          } catch (e) {
+            setError((e as Error).message)
+          } finally {
+            setSaving(false)
+          }
+        }}
+      >
+        <div className="grid gap-3 sm:grid-cols-2">
+          {(Object.keys(metrics) as Metric[]).map((k) => (
+            <label key={k} className="space-y-1">
+              {metrics[k]}
+              <input
+                className={INPUT_CLS}
+                name={k}
+                maxLength={255}
+                disabled={busy || saving}
+                defaultValue={device.overrides?.[k] ?? ''}
+                placeholder={device.stats?.[k] || 'Not collected'}
+              />
+              {device.stats?.[k] && (
+                <span className="block text-xs break-words text-muted-foreground">
+                  Collected · {device.stats[k]}
+                </span>
+              )}
+            </label>
+          ))}
+        </div>
+        {error && (
+          <p role="alert" className="text-destructive">
+            {error}
+          </p>
+        )}
+        <Button type="submit" size="sm" disabled={busy || saving}>
+          {saving ? 'Saving…' : 'Save Word values'}
+        </Button>
+      </form>
+    </details>
+  )
+}
+const fields = {
+  hostname: 'Hostname',
+  ip: 'IP address',
+  pn: 'Type / model (PN)',
+  sn: 'Serial number',
+  location: 'Location',
+  rack: 'Rack',
+  ru: 'RU',
+}
+const keys = Object.keys(fields) as (keyof typeof fields)[]
+
+async function restoreArchive(file: File, progress: (s: string) => void) {
+  const size = 4 * 1024 * 1024
+  if (!file.size || file.size > 2 * 1024 ** 3)
+    throw Error('Select a Netroku evidence ZIP up to 2 GiB.')
+  let token = ''
+  try {
+    for (let offset = 0; offset < file.size; offset += size) {
+      progress('Uploading evidence ' + Math.floor((100 * offset) / file.size) + '%')
+      const result = await post(
+        api + '&chunk=' + offset + '&upload=' + token,
+        new File([file.slice(offset, offset + size)], 'part'),
+      )
+      token = result.upload
+    }
+    progress('Restoring devices and evidence...')
+    const restored = await post(api, { action: 'restore', upload: token, size: file.size })
+    toast.success('Restored a new project. Add credentials only if you need live collection.')
+    return restored.id as string
+  } catch (error) {
+    if (token) await post(api, { action: 'discard', upload: token }).catch(() => {})
+    throw error
+  }
+}
+
+function EvidenceImport({
+  devices,
+  url,
+  busy,
+  start,
+  done,
+}: {
+  devices: Device[]
+  url: string
+  busy: boolean
+  start: () => void
+  done: () => void
+}) {
+  const [replace, setReplace] = useState(false)
+  const [message, setMessage] = useState('')
+  const [issues, setIssues] = useState<string[]>([])
+  async function load(files: File[], zip: boolean) {
+    if (!files.length) return
+    start()
+    setIssues([])
+    setMessage('Reading evidence...')
+    const problems = new Set<string>()
+    let saved = 0,
+      skipped = 0
+    try {
+      const candidates = new Map<string, { name: string; file: File } | null>()
+      function add(path: string, file: File) {
+        const parts = path.replaceAll('\\', '/').split('/')
+        if (parts.includes('..') || parts.includes('__MACOSX')) return
+        const name = parts.pop()?.toLowerCase() || ''
+        if (!name.endsWith('.png')) return
+        const host = parts.pop() || ''
+        const stem = name.slice(0, -4)
+        const slot =
+          stem === 'fisik_depan' || stem === 'physical-front'
+            ? 'front'
+            : stem === 'fisik_belakang' || stem === 'physical-back'
+              ? 'back'
+              : Object.hasOwn(evidenceSlots, stem)
+                ? stem
+                : null
+        if (!slot) return
+        const matches = devices.filter((d) => d.hostname.toLowerCase() === host.toLowerCase())
+        if (matches.length !== 1) {
+          problems.add(
+            (host || 'Archive root') +
+              (matches.length ? ' (duplicate hostname)' : ' (no device match)'),
+          )
+          return
+        }
+        const key = matches[0].id + '&photo=' + slot
+        if (candidates.has(key)) {
+          candidates.set(key, null)
+          problems.add(host + '/' + name + ' (duplicate file)')
+          return
+        }
+        candidates.set(key, { name: host + '/' + name, file })
+      }
+      if (zip) {
+        const { unzipSync } = await import('fflate')
+        const archive = files[0]
+        if ((await archive.slice(30, 45).text()) === 'netroku-pm.json') {
+          throw Error(
+            'This is a migration archive. Use Restore evidence ZIP on the Preventive Maintenance project list to restore it as a new project.',
+          )
+        }
+        if (archive.size > 256 * 1024 ** 2)
+          throw Error('ZIP exceeds 256 MiB. Choose the extracted folder instead.')
+        let total = 0
+        const entries = unzipSync(new Uint8Array(await archive.arrayBuffer()), {
+          filter: (f) => {
+            if (!/\.png$/i.test(f.name)) return false
+            total += f.originalSize
+            if (f.originalSize > 32 * 1024 ** 2 || total > 384 * 1024 ** 2)
+              throw Error(
+                'ZIP images exceed 32 MiB each or 384 MiB total. Choose a folder instead.',
+              )
+            return true
+          },
+        })
+        for (const [path, bytes] of Object.entries(entries))
+          add(path, new File([new Uint8Array(bytes)], 'image.png'))
+      } else for (const f of files) add(f.webkitRelativePath, f)
+      let i = 0
+      for (const [key, item] of candidates) {
+        if (!item) continue
+        setMessage('Importing ' + ++i + ' of ' + candidates.size)
+        try {
+          const response = await post(
+            url + '&device=' + key + '&ext=png&import=1&replace=' + (replace ? '1' : '0'),
+            item.file,
+          )
+          if (response.skipped) skipped++
+          else saved++
+        } catch (e) {
+          problems.add(item.name + ' - ' + (e as Error).message)
+        }
+      }
+      setMessage(
+        candidates.size
+          ? saved + ' imported, ' + skipped + ' existing uploads kept.'
+          : 'No matching evidence. Check folder names and PNG filenames.',
+      )
+    } catch (e) {
+      setMessage('Import stopped. ' + (e as Error).message)
+    } finally {
+      setIssues([...problems])
+      done()
+    }
+  }
+  return (
+    <details className={panel + ' p-4 text-sm'}>
+      <summary className="cursor-pointer font-medium">Import evidence</summary>
+      <p className="my-3 text-muted-foreground">
+        Choose a parent folder or ZIP with one folder per hostname. PNGs use the previous PM
+        filenames, including fisik_depan.png and fisik_belakang.png. Imported images override
+        automatic captures in future reports.
+      </p>
+      <label className="flex gap-2">
+        <input
+          disabled={busy}
+          type="checkbox"
+          checked={replace}
+          onChange={(e) => setReplace(e.target.checked)}
+        />
+        Replace existing photos and manual evidence
+      </label>
+      <div className="my-3 flex flex-wrap gap-4">
+        {[false, true].map((zip) => (
+          <label key={String(zip)} className="grid gap-1">
+            {zip ? 'ZIP file' : 'Evidence folder'}
+            <input
+              type="file"
+              className={INPUT_CLS}
+              disabled={busy}
+              {...(zip ? { accept: '.zip' } : { webkitdirectory: '', multiple: true })}
+              onChange={(e) => {
+                void load(Array.from(e.target.files || []), zip)
+                e.target.value = ''
+              }}
+            />
+          </label>
+        ))}
+      </div>
+      <p role="status">{message}</p>
+      {!!issues.length && (
+        <div className="max-h-36 overflow-auto text-destructive">
+          {issues.map((x) => (
+            <p key={x}>{x}</p>
+          ))}
+        </div>
+      )}
+    </details>
+  )
+}
+
+function DeviceEditor({
+  device,
+  url,
+  busy,
+  saved,
+}: {
+  device?: Device
+  url: string
+  busy: boolean
+  saved: (id: string) => void
+}) {
+  const [editing, edit] = useState(false)
+  const [pending, wait] = useState(false)
+  const [error, fail] = useState('')
+  if (!editing)
+    return (
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" disabled={busy || pending} onClick={() => edit(true)}>
+          {device ? (
+            'Edit device'
+          ) : (
+            <>
+              <IconPlus />
+              Add device
+            </>
+          )}
+        </Button>
+        {device && (
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy || pending}
+                className="text-destructive"
+              >
+                <IconTrash />
+                Remove device
+              </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Remove {device.hostname} from this project?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  Device #{device.no} {device.ip} will be excluded from future collections and
+                  reports. Its saved login will be removed. Previous reports and evidence remain
+                  stored. Adding it again starts with empty photo slots.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                <AlertDialogAction
+                  variant="destructive"
+                  onClick={async () => {
+                    wait(true)
+                    try {
+                      await post(url + '&device=' + encodeURIComponent(device.id), {
+                        action: 'remove-device',
+                      })
+                      saved('')
+                      toast.success('Device removed from project.')
+                    } catch (e) {
+                      toast.error((e as Error).message)
+                    } finally {
+                      wait(false)
+                    }
+                  }}
+                >
+                  Remove device
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        )}
+      </div>
+    )
+  return (
+    <form
+      className="space-y-3 rounded-lg border p-4"
+      onSubmit={async (e) => {
+        e.preventDefault()
+        const values = Object.fromEntries(new FormData(e.currentTarget))
+        wait(true)
+        fail('')
+        try {
+          const result = await post(
+            device ? url + '&device=' + encodeURIComponent(device.id) : url,
+            {
+              action: device ? 'edit-device' : 'add-device',
+              fields: values,
+            },
+          )
+          toast.success(
+            result.unlinked
+              ? 'Device saved. Import matching credentials before collection.'
+              : 'Device saved.',
+          )
+          edit(false)
+          saved(result.deviceId)
+        } catch (e) {
+          fail((e as Error).message)
+        } finally {
+          wait(false)
+        }
+      }}
+    >
+      <div className="grid gap-3 sm:grid-cols-2">
+        {keys.map((k) => (
+          <label key={k} className="space-y-1 text-sm">
+            {fields[k]}
+            <input
+              name={k}
+              className={INPUT_CLS}
+              required={k === 'hostname'}
+              defaultValue={device?.[k] ?? ''}
+              maxLength={k === 'hostname' ? 120 : 255}
+            />
+          </label>
+        ))}
+      </div>
+      <p className="text-xs text-muted-foreground">
+        {device ? (
+          <>
+            Changing hostname or IP unlinks credentials. Photos and collected evidence stay
+            attached. For replacement hardware, update evidence before generating a report.
+          </>
+        ) : (
+          'Only hostname is required. Add matching credentials later for automated collection.'
+        )}
+      </p>
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      <div className="flex gap-2">
+        <Button size="sm" type="submit" disabled={pending || busy}>
+          {device ? 'Save changes' : 'Add device'}
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          type="button"
+          disabled={pending}
+          onClick={() => {
+            edit(false)
+            fail('')
+          }}
+        >
+          Cancel
+        </Button>
+      </div>
+    </form>
+  )
 }
 type Job = {
   month: string
@@ -98,6 +542,31 @@ async function post(url: string, body: object) {
   return response.json()
 }
 
+function exportDevices(devices: Device[], name: string) {
+  const csv = Papa.unparse(
+    {
+      fields: deviceHeader.split(','),
+      data: devices.map((d, i) => [
+        i + 1,
+        d.hostname,
+        d.pn,
+        d.sn,
+        d.ip,
+        d.rack,
+        d.ru,
+        d.location,
+        ...(['cpu', 'mem', 'storage'] as const).map((k) => d.overrides?.[k] || d.stats?.[k] || ''),
+      ]),
+    },
+    { escapeFormulae: true, newline: '\r\n' },
+  )
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }))
+  link.download = name.replace(/[^a-z0-9_-]+/gi, '-') + '-devices.csv'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000)
+}
+
 function CsvField({ credentials = false }: { credentials?: boolean }) {
   const name = credentials ? 'Credentials' : 'Devices'
   return (
@@ -135,6 +604,7 @@ async function readCsv(form: HTMLFormElement) {
 }
 
 export function PMProjects() {
+  const [progress, setProgress] = useState('')
   const [list, setList] = useState<Project[]>()
   const [project, select] = useState('')
   const [create, showCreate] = useState(false)
@@ -184,6 +654,37 @@ export function PMProjects() {
           </Button>
         )}
       </header>
+      <details className={panel + ' p-4 text-sm'}>
+        <summary className="cursor-pointer font-medium">Restore evidence ZIP</summary>
+        <p className="my-3 text-muted-foreground">
+          Import a Netroku export as a new project. Inventory, photos, screenshots, collected
+          statistics, manual Word values and the project template are restored. Credentials and run
+          history stay on the source machine.
+        </p>
+        <input
+          type="file"
+          aria-label="Restore evidence ZIP"
+          accept=".zip"
+          disabled={pending}
+          className={uploadStyle}
+          onChange={async (e) => {
+            const file = e.target.files?.[0]
+            e.target.value = ''
+            if (!file) return
+            wait(true)
+            fail('')
+            try {
+              select(await restoreArchive(file, setProgress))
+            } catch (err) {
+              fail((err as Error).message)
+            } finally {
+              wait(false)
+              setProgress('')
+            }
+          }}
+        />
+        <p role="status">{progress}</p>
+      </details>
       {creating && (
         <form
           className={panel + ' max-w-2xl space-y-5 p-5'}
@@ -448,7 +949,11 @@ function ProjectView({ id, back }: { id: string; back: () => void }) {
   const refresh = () => update((n) => n + 1)
   const [query, search] = useState('')
   const [selected, choose] = useState('')
+  const [importing, setImporting] = useState(false)
   const [filter, show] = useState('all')
+  const [scope, setScope] = useState('all')
+  const [picked, setPicked] = useState<string[]>([])
+  const [mode, setMode] = useState('merge')
   const [workers, changeWorkers] = useState<number>()
   const [credentials, configure] = useState(false)
   const [slot, setSlot] = useState<Slot>('show_version')
@@ -495,7 +1000,11 @@ function ProjectView({ id, back }: { id: string; back: () => void }) {
     try {
       const result = await post(url, {
         action,
+        job: action === 'abort' ? data?.jobs[0]?.id : undefined,
         workers: workers ?? data?.workers,
+        mode,
+        scope,
+        selected: targets.map((d) => d.id),
         credentials: form ? await readCsv(form) : undefined,
       })
       if (action === 'delete') {
@@ -509,6 +1018,7 @@ function ProjectView({ id, back }: { id: string; back: () => void }) {
         selectJob('')
       }
       configure(false)
+      setMode('merge')
       refresh()
     } catch (e) {
       fail((e as Error).message)
@@ -517,12 +1027,37 @@ function ProjectView({ id, back }: { id: string; back: () => void }) {
     }
   }
   const devices = data?.devices ?? []
+  const failed = (d: Device) => ['Failed', 'Connection failed'].includes(d.stats?.state ?? '')
+  const targets = devices.filter(
+    (d) =>
+      d.ready &&
+      (scope === 'all' ||
+        (scope === 'selected'
+          ? picked.includes(d.id)
+          : scope === 'failed'
+            ? failed(d)
+            : !!d.retry?.length)),
+  )
   const ready = devices.filter((d) => d.ready).length
   const complete = devices.filter((d) => d.front && d.back).length
+  const terms = query
+    .trim()
+    .toLowerCase()
+    .replace(/\b(rack|ru)\s*[:=]?\s+([\w.-]+)/g, '$1:$2')
+    .split(/\s+/)
   const visible = devices.filter(
     (d) =>
-      (filter === 'all' || (filter === 'missing' ? !(d.front && d.back) : !d.ready)) &&
-      [d.hostname, d.ip, d.location, d.sn].join(' ').toLowerCase().includes(query.toLowerCase()),
+      (filter === 'all' ||
+        (filter === 'gaps'
+          ? !!d.gaps?.length
+          : filter === 'missing'
+            ? !(d.front && d.back)
+            : !d.ready)) &&
+      terms.every((term) => {
+        if (term.startsWith('rack:')) return d.rack.toLowerCase() === term.slice(5)
+        if (term.startsWith('ru:')) return d.ru.toLowerCase() === term.slice(3)
+        return keys.some((k) => d[k].toLowerCase().includes(term))
+      }),
   )
   const device = visible.find((d) => d.id === selected) ?? visible[0]
   const months = Array.from(new Set(data?.jobs.map((job) => job.month)))
@@ -530,7 +1065,7 @@ function ProjectView({ id, back }: { id: string; back: () => void }) {
   const jobs = data?.jobs.filter((job) => job.month === month) ?? []
   const job = jobs.find((item) => item.id === jobId) ?? jobs[0]
   const latest = data?.jobs[0]
-  const busy = pending || ['running', 'queued'].includes(latest?.status ?? '')
+  const busy = importing || pending || ['running', 'queued'].includes(latest?.status ?? '')
   return (
     <div className="mx-auto max-w-[1440px] space-y-5 p-4 sm:p-7 lg:p-9">
       <button
@@ -564,11 +1099,36 @@ function ProjectView({ id, back }: { id: string; back: () => void }) {
                 {devices.length} devices · {complete} with both photos · {ready} ready to collect
               </p>
             </div>
+            <Button variant="outline" onClick={() => exportDevices(devices, data.name)}>
+              Export devices CSV
+            </Button>
+            <Button
+              variant="outline"
+              disabled={busy}
+              title="Download a private migration ZIP with evidence and manual Word values"
+              onClick={async () => {
+                wait(true)
+                try {
+                  const response = await request(url + '&export=evidence')
+                  const link = document.createElement('a')
+                  link.href = URL.createObjectURL(await response.blob())
+                  link.download = data.name.replace(/[^a-z0-9_-]+/gi, '-') + '-evidence.zip'
+                  link.click()
+                  setTimeout(() => URL.revokeObjectURL(link.href), 60000)
+                } catch (err) {
+                  toast.error((err as Error).message)
+                } finally {
+                  wait(false)
+                }
+              }}
+            >
+              Export evidence
+            </Button>
             <Button variant="outline" disabled={busy} onClick={() => configure(!credentials)}>
               <IconUpload />
               {ready ? 'Update credentials' : 'Add credentials'}
             </Button>
-            <Button disabled={busy} onClick={() => submit('report')}>
+            <Button disabled={busy || !devices.length} onClick={() => submit('report')}>
               <IconFileDescription />
               Generate Word report
             </Button>
@@ -596,6 +1156,26 @@ function ProjectView({ id, back }: { id: string; back: () => void }) {
               </AlertDialogContent>
             </AlertDialog>
           </header>
+          <DeviceEditor
+            url={url}
+            busy={busy}
+            saved={(id) => {
+              show('all')
+              search('')
+              choose(id)
+              refresh()
+            }}
+          />
+          <EvidenceImport
+            devices={devices}
+            url={url}
+            busy={busy}
+            start={() => setImporting(true)}
+            done={() => {
+              setImporting(false)
+              refresh()
+            }}
+          />
           <details className={panel + ' p-4 text-sm'}>
             <summary className="cursor-pointer font-medium">
               Word template · {data.template}
@@ -648,9 +1228,21 @@ function ProjectView({ id, back }: { id: string; back: () => void }) {
               }}
             >
               <CsvField credentials />
+              <label className="block text-sm">
+                Credential update
+                <select
+                  className={SELECT_CLS}
+                  value={mode}
+                  onChange={(e) => setMode(e.target.value)}
+                >
+                  <option value="merge">Merge matching devices</option>
+                  <option value="replace">Replace all credentials</option>
+                </select>
+              </label>
               <p className="text-xs text-muted-foreground">
-                Use a make_pm credentials CSV. Saving replaces the encrypted logins for this
-                project. Check the matched devices before collection.
+                {mode === 'merge'
+                  ? 'Only matched logins change. Other saved credentials stay in place.'
+                  : 'All saved logins absent from this CSV will be removed.'}
               </p>
               <Button size="sm" disabled={busy}>
                 Save and match
@@ -687,13 +1279,48 @@ function ProjectView({ id, back }: { id: string; back: () => void }) {
                   ))}
                 </select>
               </label>
-              <Button disabled={busy} onClick={() => submit('collect')}>
+              <label className="text-xs">
+                Collection scope
+                <select
+                  disabled={busy}
+                  className={SELECT_CLS}
+                  value={scope}
+                  onChange={(e) => setScope(e.target.value)}
+                >
+                  <option value="all">All matched devices</option>
+                  <option value="missing">Missing evidence only</option>
+                  <option value="failed">Failed devices only</option>
+                  <option value="selected">Selected devices</option>
+                </select>
+              </label>
+              <Button disabled={busy || !targets.length} onClick={() => submit('collect')}>
                 <IconPlayerPlay />
-                Collect evidence
+                Collect evidence ({targets.length})
               </Button>
+              <div className="w-full text-xs text-muted-foreground">
+                {scope === 'selected' ? (
+                  <>
+                    Check devices in the list below. Selections persist across searches.{' '}
+                    <button className="underline" onClick={() => setPicked([])}>
+                      Clear selection
+                    </button>
+                  </>
+                ) : scope === 'missing' ? (
+                  'Only missing automatic checks run. Photos and manual-only fields are excluded.'
+                ) : scope === 'failed' ? (
+                  'Retries the last failed connection or fully failed collection for each device. For partial results choose Missing evidence only.'
+                ) : (
+                  'Runs all checks on devices with credentials.'
+                )}
+              </div>
             </div>
           )}
-          {busy && (
+          {latest && ['queued', 'running'].includes(latest.status) && (
+            <Button variant="destructive" disabled={pending} onClick={() => void submit('abort')}>
+              Abort {latest.action === 'collect' ? 'collection' : 'Word report'}
+            </Button>
+          )}
+          {busy && !importing && (
             <p role="status" className="text-sm text-muted-foreground">
               {pending
                 ? 'Saving…'
@@ -706,11 +1333,12 @@ function ProjectView({ id, back }: { id: string; back: () => void }) {
               <div className="space-y-2 p-4">
                 <input
                   className={INPUT_CLS}
-                  placeholder="Find device, IP or serial"
+                  placeholder="Device, IP, serial, rack or RU"
                   aria-label="Find device"
                   value={query}
                   onChange={(e) => search(e.target.value)}
                 />
+                <p className="text-xs text-muted-foreground">Exact match example · rack:G6 ru:32</p>
                 <select
                   className={SELECT_CLS}
                   aria-label="Filter devices"
@@ -719,28 +1347,63 @@ function ProjectView({ id, back }: { id: string; back: () => void }) {
                 >
                   <option value="all">All devices ({devices.length})</option>
                   <option value="missing">Missing photos ({devices.length - complete})</option>
+                  <option value="gaps">
+                    Missing Word fields ({devices.filter((d) => d.gaps?.length).length})
+                  </option>
                   <option value="unmatched">Unmatched ({devices.length - ready})</option>
                 </select>
               </div>
               <div className="max-h-60 divide-y overflow-y-auto border-t lg:max-h-[55vh]">
                 {visible.map((d) => (
-                  <button
-                    key={d.id}
-                    aria-pressed={d.id === device.id}
-                    className="flex w-full items-center gap-2 px-4 py-3 text-left text-sm hover:bg-muted aria-pressed:bg-primary/10 aria-pressed:text-primary"
-                    onClick={() => choose(d.id)}
-                  >
-                    <span className="mr-auto min-w-0">
-                      <span className="block truncate font-medium">{d.hostname}</span>
-                      <span className="block truncate text-xs text-muted-foreground">
-                        #{d.no} · {d.ip || d.location || d.sn || 'No IP'}
+                  <div key={d.id} className="flex items-center">
+                    {scope === 'selected' && (
+                      <input
+                        className="ml-3"
+                        type="checkbox"
+                        aria-label={'Collect evidence for ' + d.hostname}
+                        disabled={busy || !d.ready}
+                        checked={d.ready && picked.includes(d.id)}
+                        onChange={(e) =>
+                          setPicked((prev) =>
+                            prev.includes(d.id)
+                              ? prev.filter((id) => id !== d.id)
+                              : [...prev, d.id],
+                          )
+                        }
+                      />
+                    )}
+                    <button
+                      aria-pressed={d.id === device.id}
+                      className="flex w-full items-center gap-2 px-4 py-3 text-left text-sm hover:bg-muted aria-pressed:bg-primary/10 aria-pressed:text-primary"
+                      onClick={() => choose(d.id)}
+                    >
+                      <span className="mr-auto min-w-0">
+                        <span className="block truncate font-medium">{d.hostname}</span>
+                        <span className="block truncate text-xs text-muted-foreground">
+                          #{d.no} · {d.ip || d.location || d.sn || 'No IP'}
+                          {d.rack && ' · Rack ' + d.rack}
+                          {d.ru && ' · RU ' + d.ru}
+                        </span>
+                        {failed(d) && (
+                          <span className="block text-xs text-destructive">{d.stats?.state}</span>
+                        )}
+                        {!!d.retry?.length && (
+                          <span className="block text-xs text-muted-foreground">
+                            {d.retry.length} automatic checks missing
+                          </span>
+                        )}
+                        {!!d.gaps?.length && (
+                          <span className="block text-xs text-amber-600">
+                            {d.gaps.length} missing Word fields
+                          </span>
+                        )}
                       </span>
-                    </span>
-                    <span className="flex shrink-0 items-center gap-1 text-xs">
-                      <IconCamera size={14} />
-                      {Number(!!d.front) + Number(!!d.back)}/2
-                    </span>
-                  </button>
+                      <span className="flex shrink-0 items-center gap-1 text-xs">
+                        <IconCamera size={14} />
+                        {Number(!!d.front) + Number(!!d.back)}/2
+                      </span>
+                    </button>
+                  </div>
                 ))}
                 {!visible.length && <p className="p-4 text-sm">No matches</p>}
               </div>
@@ -762,6 +1425,28 @@ function ProjectView({ id, back }: { id: string; back: () => void }) {
                         : 'No matching credentials'}
                   </p>
                 </div>
+                {!!device.gaps?.length && (
+                  <details className={warning}>
+                    <summary className="cursor-pointer">
+                      Missing Word fields ({device.gaps.length})
+                    </summary>
+                    <p className="mt-2 text-sm break-words">{device.gaps.join(', ')}</p>
+                    <p className="text-xs">
+                      Some fields may not apply to this platform. You can still generate the report.
+                    </p>
+                  </details>
+                )}
+                <DeviceEditor
+                  key={device.id}
+                  device={device}
+                  url={url}
+                  busy={busy}
+                  saved={(id) => {
+                    choose(id)
+                    search('')
+                    refresh()
+                  }}
+                />
                 <div className="grid gap-4 sm:grid-cols-2">
                   {(['front', 'back'] as const).map((side) => (
                     <Photo
@@ -778,10 +1463,18 @@ function ProjectView({ id, back }: { id: string; back: () => void }) {
                   PNG, JPG or 3GP · Up to 32 MiB. Videos use the first frame. Replacing a photo
                   updates future reports.
                 </p>
+                <ReportValues
+                  key={'values-' + device.id}
+                  device={device}
+                  url={url}
+                  busy={busy}
+                  refresh={refresh}
+                />
                 <details className="border-t pt-4 text-sm">
                   <summary className="cursor-pointer font-medium">
                     Manual evidence (optional) ·{' '}
-                    {Object.values(device.manual).filter(Boolean).length}/8
+                    {Object.values(device.manual).filter(Boolean).length}/
+                    {Object.keys(evidenceSlots).length}
                   </summary>
                   <p className="my-3 text-xs text-muted-foreground">
                     Choose a slot for this device, then paste or upload a screenshot. Manual images

@@ -19,6 +19,7 @@ export function Setup({
 }) {
   const [s, set] = useState({
     ...data.settings,
+    workers: { ...data.settings.workers, ...data.healthWorkers },
     root: data.roots.includes(data.settings.root) ? data.settings.root : '',
   })
   const [remove, removeGroup] = useState<Record<string, boolean>>({})
@@ -71,20 +72,20 @@ export function Setup({
         </p>
         {firstHealthSetup ? (
           <p className="text-sm">
-            These settings apply to every platform in your first CSV. You can adjust each platform
-            separately after saving.
+            Schedule and Webex apply to every platform in your first CSV. You can adjust each
+            platform separately after saving.
           </p>
         ) : (
           health && (
             <p className="text-sm">
               ACI · {data.healthCounts?.['health-aci'] ?? 0} saved &nbsp; / &nbsp; Legacy ·{' '}
-              {data.healthCounts?.['health-legacy'] ?? 0} saved. Workers, schedule and Webex
-              settings apply to {feature === 'health-aci' ? 'ACI' : 'Legacy'} only.
+              {data.healthCounts?.['health-legacy'] ?? 0} saved. Schedule and Webex settings apply
+              to {feature === 'health-aci' ? 'ACI' : 'Legacy'} only.
             </p>
           )
         )}
         {Object.entries(data.formats).map(([name, format]) => (
-          <div key={name} className="grid gap-3 border-t pt-4 sm:grid-cols-[1fr_6rem]">
+          <div key={name} className="grid gap-3 border-t pt-4 sm:grid-cols-[1fr_auto]">
             <div className="min-w-0 space-y-2">
               <div className="flex flex-wrap items-center gap-3 text-sm">
                 <label htmlFor={name} className="font-medium">
@@ -121,21 +122,33 @@ export function Setup({
                 disabled={remove[name]}
               />
             </div>
-            <label>
-              <span className={LABEL_CLS}>Workers</span>
-              <input
-                className={INPUT_CLS}
-                aria-label={firstHealthSetup ? 'Health check workers' : name + ' workers'}
-                type="number"
-                min="1"
-                max="100"
-                required
-                value={s.workers[name] || ''}
-                onChange={(e) =>
-                  set({ ...s, workers: { ...s.workers, [name]: Number(e.target.value) } })
-                }
-              />
-            </label>
+            <div className="flex flex-wrap gap-3">
+              {(health ? ['APIC', 'Devices'] : [name]).map((group) => {
+                const label = health
+                  ? group === 'APIC'
+                    ? 'ACI workers'
+                    : 'Legacy workers'
+                  : 'Workers'
+                return (
+                  <label key={group} className="w-32">
+                    <span className={LABEL_CLS}>{label}</span>
+                    <input
+                      className={INPUT_CLS}
+                      aria-label={health ? label : name + ' workers'}
+                      type="number"
+                      min="1"
+                      max="100"
+                      required
+                      disabled={health && group !== name && data.otherBusy}
+                      value={(s.workers[group] ?? 10) || ''}
+                      onChange={(e) =>
+                        set({ ...s, workers: { ...s.workers, [group]: Number(e.target.value) } })
+                      }
+                    />
+                  </label>
+                )
+              })}
+            </div>
           </div>
         ))}
       </div>

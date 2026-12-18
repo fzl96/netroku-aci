@@ -278,6 +278,60 @@ def test_aci_snapshots(monkeypatch, tmp_path):
     assert result["metrics"]["sites checked"] == 1
     assert "comparison.xlsx" in result["files"]
 
+    def bad_snapshot(*args):
+        raise RuntimeError("sensitive response")
+
+    monkeypatch.setattr(jobs.aci_snapshot, "take_aci_snapshot", bad_snapshot)
+    partial = jobs.execute("health-aci", config, tmp_path / "three", before)
+    assert partial["status"] == "partial"
+    assert partial["groups"]["APIC"]["success"] == 1
+    assert partial["metrics"]["snapshots saved"] == 0
+    assert "sensitive" not in str(partial)
+    assert "comparison.xlsx" not in partial["files"]
+
+
+def test_health_worker_limits(client):
+    counts = {"APIC": 2, "Devices": 15}
+    assert (
+        client.post(
+            ACI_URL,
+            json=form(action="setup-health", uploads={"APIC": MIXED}, workers=counts),
+        ).status_code
+        == 200
+    )
+    assert client.get(LEGACY_URL).json["healthWorkers"] == counts
+    updated = {"APIC": 3, "Devices": 21}
+    assert (
+        client.post(LEGACY_URL, json=form(uploads={}, workers=updated)).status_code
+        == 200
+    )
+    assert client.get(ACI_URL).json["healthWorkers"] == updated
+    assert (
+        client.post(
+            ACI_URL, json=form(uploads={}, workers={"APIC": 4, "Devices": 101})
+        ).status_code
+        == 400
+    )
+    assert client.get(LEGACY_URL).json["healthWorkers"] == updated
+
+
+def test_apic_paths_use_supported_class(monkeypatch):
+    api = jobs.aci_snapshot.aci_client
+
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"imdata": [{}]}
+
+    def get(url, **kwargs):
+        assert url.endswith("/api/node/class/fabricPathEp.json")
+        return Response()
+
+    monkeypatch.setattr(api.requests, "get", get)
+    assert api.get_output_path_ep({}, "example.invalid") == [{}]
+
 
 def test_webex_no_configs(monkeypatch, tmp_path):
     calls = []

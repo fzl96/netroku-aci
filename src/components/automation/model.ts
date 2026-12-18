@@ -19,6 +19,7 @@ export type Detail = Run & {
   error?: string
   files?: string[]
   groups?: Record<string, { success: number; failed: number }>
+  snapshotWarnings?: string[]
   metrics?: Record<string, number>
   baseline?: string
   webex?: string
@@ -27,6 +28,7 @@ export type State = {
   settings: Settings
   configured: boolean
   busy: boolean
+  healthWorkers?: Record<string, number>
   healthCounts?: Record<string, number>
   otherBusy?: boolean
   due: number | null

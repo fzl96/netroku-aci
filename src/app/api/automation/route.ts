@@ -7,7 +7,9 @@ async function proxy(request: Request) {
     return Response.json({ error: 'Administrator access required.' }, { status: 403 })
   const post = request.method === 'POST'
   const query = new URL(request.url).searchParams
-  const binary = query.get('feature') === 'pm' && (query.has('photo') || query.has('template'))
+  const binary =
+    query.get('feature') === 'pm' &&
+    (query.has('photo') || query.has('template') || query.has('chunk'))
   const limit = (binary ? 32 : 8) * 1024 * 1024
   const type = binary ? 'application/octet-stream' : 'application/json'
   if (

@@ -41,32 +41,30 @@ def take_aci_snapshot(apic_ip, username, password, progress=None, task=None):
         if progress and task:
             progress.advance(task)
 
-    try:
-        cookies, _ = aci_client.login(apic_ip, username, password)
-        _advance()
-        data = {}
-        data["fabric_health"] = aci_client.get_fabric_health(cookies, apic_ip)
-        _advance()
-        data["faults"] = aci_client.get_faults(cookies, apic_ip)
-        _advance()
-        data["interfaces"] = aci_client.get_interface_status(cookies, apic_ip)
-        _advance()
-        data["interface_errors"] = aci_client.get_interface_errors(cookies, apic_ip)
-        _advance()
-        data["drop_errors"] = aci_client.get_drop_errors(cookies, apic_ip)
-        _advance()
-        data["output_errors"] = aci_client.get_output_errors(cookies, apic_ip)
-        _advance()
-        data["crc_errors"] = aci_client.get_crc_errors(cookies, apic_ip)
-        _advance()
-        data["endpoints"] = process_endpoints(cookies, apic_ip)
-        _advance()
-        data["urib_routes"] = aci_client.get_urib_routes(cookies, apic_ip)
-        _advance()
-        data["path_ep"] = aci_client.get_output_path_ep(cookies, apic_ip)
-        _advance()
-        return data
-    except Exception: return {}
+    cookies, _ = aci_client.login(apic_ip, username, password)
+    _advance()
+    data = {}
+    data["fabric_health"] = aci_client.get_fabric_health(cookies, apic_ip)
+    _advance()
+    data["faults"] = aci_client.get_faults(cookies, apic_ip)
+    _advance()
+    data["interfaces"] = aci_client.get_interface_status(cookies, apic_ip)
+    _advance()
+    data["interface_errors"] = aci_client.get_interface_errors(cookies, apic_ip)
+    _advance()
+    data["drop_errors"] = aci_client.get_drop_errors(cookies, apic_ip)
+    _advance()
+    data["output_errors"] = aci_client.get_output_errors(cookies, apic_ip)
+    _advance()
+    data["crc_errors"] = aci_client.get_crc_errors(cookies, apic_ip)
+    _advance()
+    data["endpoints"] = process_endpoints(cookies, apic_ip)
+    _advance()
+    data["urib_routes"] = aci_client.get_urib_routes(cookies, apic_ip)
+    _advance()
+    data["path_ep"] = aci_client.get_output_path_ep(cookies, apic_ip)
+    _advance()
+    return data
 
 def take_all_aci_snapshots(
     devices: dict,

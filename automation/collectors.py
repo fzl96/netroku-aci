@@ -141,17 +141,36 @@ def health(feature, config, out, result, previous):
         successful = {k for k, v in data.items() if v}
         compare_fn, save_fn = compare.compare_snapshots, compare.save_compare_report
     else:
-        responses = map_devices(
-            devices,
-            workers,
-            lambda d: aci_snapshot.take_aci_snapshot(
-                d["ip"], d["username"], d["password"]
-            ),
-        )
-        data = {d["hostname"]: v for d, v in responses if v}
+
+        def snapshot_site(d):
+            try:
+                return (
+                    aci_snapshot.take_aci_snapshot(
+                        d["ip"], d["username"], d["password"]
+                    ),
+                    None,
+                )
+            except Exception as exc:
+                code = getattr(getattr(exc, "response", None), "status_code", None)
+                return None, f"HTTP {code}" if code else type(exc).__name__
+
+        responses = map_devices(devices, workers, snapshot_site)
+        data = {}
+        warnings = []
+        for d, response in responses:
+            value, reason = response or (None, None)
+            if value:
+                data[d["hostname"]] = value
+            else:
+                warnings.append(f"{d['hostname']}: {reason or 'No snapshot data'}")
+        if warnings:
+            result["snapshotWarnings"] = warnings
         current = write_json_file(data, out / "aci.json", compress=True)
-        info = ACIHealthChecker(Console(quiet=True)).run_health_check(targets, report)
-        successful = set(info["summary"]["sites"]).intersection(data)
+        info = ACIHealthChecker(Console(quiet=True)).run_health_check(
+            targets, report, workers=workers
+        )
+        successful = set(info["summary"]["sites"])
+        info["summary"]["snapshots_saved"] = len(data)
         compare_fn, save_fn = (
             aci_compare.compare_aci_snapshots,
             aci_compare.save_aci_compare_report,
@@ -170,7 +189,11 @@ def health(feature, config, out, result, previous):
             result["metrics"][key.replace("_", " ")] = sum(
                 s[key] for s in summary["sites"].values()
             )
-    if previous and len(successful) == len(devices):
+    if (
+        previous
+        and len(successful) == len(devices)
+        and not result.get("snapshotWarnings")
+    ):
         changes = compare_fn(str(previous / "snapshot.json.gz"), str(current))
         save_fn(changes, str(out / "comparison.xlsx"))
 
@@ -236,7 +259,11 @@ def execute(feature, config, out, previous=None):
     result.pop("failures")
     succeeded = sum(c["success"] for c in result["groups"].values())
     failed = sum(c["failed"] for c in result["groups"].values())
-    result["status"] = "failed" if not succeeded else "partial" if failed else "success"
+    result["status"] = (
+        "failed"
+        if not succeeded
+        else "partial" if failed or result.get("snapshotWarnings") else "success"
+    )
     result["files"] = sorted(
         p.relative_to(out).as_posix()
         for p in out.rglob("*")

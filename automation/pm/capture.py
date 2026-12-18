@@ -218,29 +218,65 @@ def evidence_image(text, path):
     image.save(path)
 
 
-def capture(device, folder):
+def device_checks(device):
+    checks = commands(device["device_type"])
+    if device["gateway"]:
+        checks["ping_gw"] = device["gateway"]
+    if (
+        device.get("apic")
+        and device.get("leaf")
+        and device["device_type"] == "cisco_apic"
+    ):
+        checks["show_logg"] = "ACI event records for leaf " + device["leaf"]
+    return checks
+
+
+def retry_checks(device, login, source):
+    checks = set(device_checks(login))
+    stats = device.get("stats") or {}
+    if stats.get("combined_environment"):
+        checks.discard("environment_fan")
+
+    def absent(name):
+        return not device["manual"].get(name) and not (
+            source and (source / device["id"] / (name + ".png")).is_file()
+        )
+
+    retry = {name for name in checks if absent(name)}
+    for field, name in {
+        "cpu": "proc_cpu",
+        "mem": "proc_mem",
+        "storage": "disk_usage",
+        "uptime": "show_version",
+        "version": "show_version",
+    }.items():
+        if field in device["gaps"]:
+            if field in ("cpu", "mem") and "system_resources" in checks:
+                name = "system_resources"
+            if name in checks:
+                retry.add(name)
+    return sorted(retry)
+
+
+def capture(device, folder, only=None):
     conn = connect_to_device(device)
     if not conn:
         return {"state": "Connection failed"}
     missing = []
     raw = {}
     try:
-        checks = commands(device["device_type"])
-        if device["gateway"]:
-            checks["ping_gw"] = device["gateway"]
-        if (
-            device.get("apic")
-            and device.get("leaf")
-            and device["device_type"] == "cisco_apic"
-        ):
-            checks["show_logg"] = "ACI event records for leaf " + device["leaf"]
+        checks = device_checks(device)
+        if only is not None:
+            checks = {name: cmd for name, cmd in checks.items() if name in only}
+        combined = False
         folder.mkdir()
         for label, command in checks.items():
             if device["device_type"] == "cisco_xe" and label.startswith("environment_"):
                 model = r"(?<![a-z0-9])c?(?:8500|9500)(?:l|x)?(?![a-z0-9])"
-                if re.search(
+                if device.get("combined_environment") or re.search(
                     model, device["hostname"] + " " + raw.get("show_version", ""), re.I
                 ):
+                    combined = True
                     if label == "environment_fan":
                         continue
                     command = "show platform"
@@ -274,6 +310,8 @@ def capture(device, folder):
             raw.get("disk_usage", ""),
         )
         stats["state"] = "Collected" if not missing else "Partial" if raw else "Failed"
+        if combined:
+            stats["combined_environment"] = True
         stats["missing"] = missing
         return stats
     finally:
