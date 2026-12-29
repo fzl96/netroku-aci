@@ -11,6 +11,8 @@ RUN apt-get update \
 COPY service.py settings.py collectors.py options.py audit.py branches.py cutover.py advisories.py advisory_rules.py wlc.py wlc_web.py branch.py commands.txt branch_commands.txt ./
 COPY netroku_cli ./netroku_cli
 COPY ntc_templates ./ntc_templates
+COPY legacy_collector.py legacy_worker.py ./
+COPY legacy_templates ./legacy_templates
 COPY pm ./pm
 ENV AUTOMATION_BIND=0.0.0.0 AUTOMATION_DATA=/data PYTHONDONTWRITEBYTECODE=1
 RUN mkdir /data /backups && chown 10001:10001 /data /backups

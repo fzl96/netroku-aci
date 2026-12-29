@@ -45,7 +45,7 @@ function LegacyEndpointResultsContent({ results }: { results: LegacyEndpointResu
         <LegacyEmptyState
           icon={<IconDevices size={24} />}
           title="No legacy endpoints found"
-          description="Run legacy_sync.py endpoint or all on an endpoint-capable device, or clear the current filters."
+          description="Upload F5 ARP files and run collection from Legacy Devices for devices in endpoint or all mode."
         />
       </>
     )

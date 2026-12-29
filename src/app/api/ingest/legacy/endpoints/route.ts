@@ -9,6 +9,6 @@ export function POST(request: Request) {
     legacyEndpointPayloadSchema,
     ingestLegacyEndpoints,
     'ingest.legacy.endpoints',
-    { invalidateReads: invalidateLegacyEndpointReads },
+    { allowWorker: true, invalidateReads: invalidateLegacyEndpointReads },
   )
 }

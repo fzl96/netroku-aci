@@ -146,88 +146,21 @@ The app never bundles APIC credentials. After signing in:
 2. On any monitoring page, click **Resync** and enter the APIC username/password for that pull. Credentials are used for that single request only — they are **not persisted** to the database.
 3. APIC session tokens expire after **600 seconds** (10 minutes) by default; reconnect if requests start returning 401.
 
-## Legacy Device Ingestion
+## Legacy collection
 
-The Legacy monitoring pages use the standalone `legacy_sync.py` collector in the companion `cli-2` checkout. Its credentials remain with that collector. This ingestion path is independent of Netroku Automation, which stores encrypted inventories in its worker and allows administrators to view backup files. Raw configurations can contain credentials and keys.
+The Compose stack runs a dedicated `legacy-worker` for read-only Cisco IOS, IOS XE, and NX-OS collection. The worker needs network access to the devices’ management IPs. Device usernames and passwords are encrypted using `ENCRYPTION_KEY`; keep the same key across container rebuilds.
 
-### Server configuration
+### Switch to managed collection
 
-Generate a dedicated ingestion token and add it to the `netroku-aci` environment:
+1. Stop the external `legacy_sync.py` job, deploy with `docker compose up -d --build`, and sign in as an administrator. Compose applies the migration before starting the app and worker.
+2. Open **Legacy → Devices** and download the device CSV template. Fill in `site,hostname,management_ip,device_type,username,password,mode`. Use `cisco_ios`, `cisco_xe`, or `cisco_nxos` for the platform. Use `monitor` for health and interfaces, `endpoint` for endpoint observations, or `all` for both sets.
+3. Drop the CSV into **Import devices**, review the preview, and apply it. Site and hostname match existing devices and keep their history. For later updates, include only the rows to add or change. Open a device to pause or resume collection.
+4. Drop the full set of F5 ARP `.txt` exports into **Upload F5 ARP files**. Review conflicts and apply the replacement. Keep the source exports current by uploading a new full set. The worker attempts endpoint collection after a valid ARP set is available.
+5. Click **Run now** while the schedule is paused. Verify health, interfaces, and endpoint IPs. Enable **Automatic collection** and save the interval when ready.
 
-```bash
-openssl rand -hex 32
-```
+The worker takes one snapshot of the inputs at the start of each run. Uploads and device pauses apply to the next run. It uses one SSH session per device, with 20 concurrent sessions by default. Set `LEGACY_COLLECTION_WORKERS` to a value from 1 to 50 to tune concurrency. Successful feature results are saved independently, and collection failures are listed under **Last run**.
 
-```dotenv
-LEGACY_INGEST_TOKEN=<generated-token>
-```
-
-Apply the database migration and regenerate Prisma before starting the updated application:
-
-```bash
-bun run prisma:deploy
-bun run prisma:generate
-```
-
-The version-1 machine endpoints are:
-
-```text
-POST /api/ingest/legacy/health
-POST /api/ingest/legacy/interfaces
-POST /api/ingest/legacy/endpoints
-POST /api/ingest/legacy/config
-```
-
-Every request represents one complete feature snapshot for one device and must send `Authorization: Bearer <LEGACY_INGEST_TOKEN>`. Requests are idempotent by run ID, device, and feature. Incomplete collections are not submitted and therefore cannot clear stored state.
-
-`monitor` and `all` also collect and push raw running configs automatically. Config payloads contain `configuration: { platform: "iosxe" | "nxos", raw_config: "..." }` plus the same envelope/device identity, with a maximum raw length of 2,000,000 characters. Link the legacy discovery to its inventory device or whole stack through **Inventory → Discovered devices** before pushing configs. The API returns 409 for missing/conflicting links or conflicting same-time snapshots. Older snapshots are acknowledged without replacing the latest config. See [Inventory configuration compliance](docs/inventory-compliance.md).
-
-### Collector configuration
-
-On the host containing `cli-2`, export the application base URL and the same token under the collector-specific name:
-
-```bash
-export NETROKU_BASE_URL="https://netroku.example.com"
-export NETROKU_LEGACY_INGEST_TOKEN="<generated-token>"
-```
-
-Run one of the standalone modes:
-
-```bash
-python legacy_sync.py monitor
-python legacy_sync.py endpoint
-python legacy_sync.py all
-```
-
-`monitor` collects health and physical interfaces in one SSH session per device. `endpoint` uses the smaller endpoint inventory and F5 ARP logs. `all` merges both inventories and uses one SSH session for overlapping devices. Collection defaults to 20 workers and can be limited with `--workers`.
-
-Default private/runtime paths are relative to `legacy_sync.py`:
-
-| Input                        | Default path                          |
-| ---------------------------- | ------------------------------------- |
-| Monitor inventory            | `configs/interfaces/legacy_creds.csv` |
-| Endpoint inventory           | `configs/endpoint/legacy_creds.csv`   |
-| F5 ARP logs                  | `configs/endpoint/logs/f5/*.txt`      |
-| Customized TextFSM templates | `ntc_templates/`                      |
-
-Override any path when deployments use a different layout:
-
-```bash
-python legacy_sync.py all \
-  --monitor-creds /srv/netroku/configs/monitor.csv \
-  --endpoint-creds /srv/netroku/configs/endpoints.csv \
-  --f5-logs /srv/netroku/configs/f5 \
-  --ntc-templates /srv/netroku/ntc_templates \
-  --workers 20
-```
-
-Credential CSVs remain headerless and semicolon-separated:
-
-```text
-site;hostname;management_ip;device_type;username;password
-```
-
-Keep inventories, F5 output, customized private templates, and tokens out of source control. The collector prints a final selected/connected/collected/published/failure summary and exits nonzero if any device feature fails.
+The existing health, interfaces, endpoints, and config ingestion APIs also accept direct integrations when `LEGACY_INGEST_TOKEN` is configured. The managed worker collects health, interfaces, and endpoints. To provide running configurations through the config API, see [Inventory configuration compliance](docs/inventory-compliance.md).
 
 ---
 
@@ -534,9 +467,9 @@ Tests cover path construction, CSV validation, and the parallel runner.
 
 Inventory → Devices → **Check compliance status** opens a report of NTP and
 TACACS compliance, with one row per standalone device or stack. Admins define
-global IPv4 lists through **Edit parameters**. The companion `legacy_sync.py`
-pushes configs during `monitor` and `all` runs for linked inventory devices/stacks;
-enabled checks show Unknown until a saved config exists.
+global IPv4 lists through **Edit parameters**. A direct integration can submit
+configs for linked inventory devices and stacks. Enabled checks show Unknown
+until a saved config exists.
 See [Inventory configuration compliance](docs/inventory-compliance.md) for the
 migration, database contract, supported syntax, and status rules.
 

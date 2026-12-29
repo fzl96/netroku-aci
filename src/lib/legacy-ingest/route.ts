@@ -3,9 +3,13 @@ import type { AuditAction } from '@/lib/audit'
 import { recordLegacyRunAudit } from './run-audit'
 import { invalidateLegacyDeviceReads } from '@/lib/legacy/devices/mutation'
 import { isLegacyIngestAuthorized } from './auth'
+import { isLegacyWorkerAuthorized } from '@/lib/legacy/collection/worker-auth'
 import {
+  CollectionLeaseExpiredError,
   ConfigIngestConflictError,
   IdempotencyConflictError,
+  legacyWorkerDb,
+  type LegacyDb,
   type LegacyIngestResult,
 } from './common'
 
@@ -16,6 +20,7 @@ interface RoutePayload {
 
 interface RouteDependencies {
   token?: string
+  allowWorker?: boolean
   audit?: typeof recordLegacyRunAudit
   /** Expires the purpose caches this payload invalidates. Defaults to the
    *  device reads that every legacy feature payload touches. */
@@ -43,18 +48,21 @@ function invalidPayloadMessage(error: z.ZodError): string {
 export async function handleLegacyIngestRequest<T extends RoutePayload>(
   request: Request,
   schema: z.ZodType<T>,
-  ingest: (payload: T) => Promise<LegacyIngestResult>,
+  ingest: (payload: T, db?: LegacyDb) => Promise<LegacyIngestResult>,
   action: AuditAction,
   dependencies: RouteDependencies = {},
 ): Promise<Response> {
   const token = Object.prototype.hasOwnProperty.call(dependencies, 'token')
     ? dependencies.token
     : process.env.LEGACY_INGEST_TOKEN
-  if (!token) {
-    return Response.json({ error: 'Legacy ingestion is not configured' }, { status: 503 })
-  }
-  if (!isLegacyIngestAuthorized(request.headers.get('authorization'), token)) {
-    return Response.json({ error: 'Unauthorized' }, { status: 401 })
+  const worker = dependencies.allowWorker && isLegacyWorkerAuthorized(request)
+  if (!worker) {
+    if (!token) {
+      return Response.json({ error: 'Legacy ingestion is not configured' }, { status: 503 })
+    }
+    if (!isLegacyIngestAuthorized(request.headers.get('authorization'), token)) {
+      return Response.json({ error: 'Unauthorized' }, { status: 401 })
+    }
   }
 
   let body: unknown
@@ -73,7 +81,10 @@ export async function handleLegacyIngestRequest<T extends RoutePayload>(
   }
 
   try {
-    const result = await ingest(parsed.data)
+    const result = await ingest(
+      parsed.data,
+      worker ? legacyWorkerDb(parsed.data.run_id) : undefined,
+    )
     // A cache-expiry failure must not turn a committed ingestion into a 500.
     try {
       ;(dependencies.invalidateReads ?? invalidateLegacyDeviceReads)()
@@ -88,6 +99,9 @@ export async function handleLegacyIngestRequest<T extends RoutePayload>(
     })
     return Response.json(result, { status: result.duplicate ? 200 : 201 })
   } catch (error) {
+    if (error instanceof CollectionLeaseExpiredError) {
+      return Response.json({ error: 'Collection run is no longer active' }, { status: 409 })
+    }
     await (dependencies.audit ?? recordLegacyRunAudit)({
       runId: parsed.data.run_id,
       device: parsed.data.device,

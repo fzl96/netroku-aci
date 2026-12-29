@@ -9,6 +9,6 @@ export function POST(request: Request) {
     legacyInterfacePayloadSchema,
     ingestLegacyInterfaces,
     'ingest.legacy.interfaces',
-    { invalidateReads: invalidateLegacyInterfaceReads },
+    { allowWorker: true, invalidateReads: invalidateLegacyInterfaceReads },
   )
 }

@@ -13,6 +13,7 @@ import {
 import { LegacyDeviceFilters } from './device-filters'
 import { LegacyDeviceResults } from './device-results'
 import { LegacyDeviceSummary } from './device-summary'
+import { LegacyCollectionPanel } from './collection-panel'
 import {
   LegacyDeviceFiltersSkeleton,
   LegacyDeviceResultsSkeleton,
@@ -49,8 +50,10 @@ async function loadResults(
 
 export function LegacyDevicesShell({
   paramsPromise,
+  canManage,
 }: {
   paramsPromise: Promise<LegacyDevicePageParams>
+  canManage: boolean
 }) {
   const summaryPromise = getLegacyDeviceSummary()
   const filtersPromise = loadFilters(paramsPromise)
@@ -64,11 +67,12 @@ export function LegacyDevicesShell({
       <Suspense fallback={<LegacyDeviceSummarySkeleton />}>
         <LegacyDeviceSummary summaryPromise={summaryPromise} />
       </Suspense>
+      {canManage && <LegacyCollectionPanel />}
       <Suspense fallback={<LegacyDeviceFiltersSkeleton />}>
         <LegacyDeviceFilters dataPromise={filtersPromise} />
       </Suspense>
       <Suspense fallback={<LegacyDeviceResultsSkeleton />}>
-        <LegacyDeviceResults dataPromise={resultsPromise} />
+        <LegacyDeviceResults dataPromise={resultsPromise} canManage={canManage} />
       </Suspense>
     </LegacyPageShell>
   )

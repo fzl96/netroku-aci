@@ -5,6 +5,7 @@
 !requirements.txt
 !netroku_cli/
 !ntc_templates/
+!legacy_templates/
 !pm/
 **/__pycache__
 **/assets2/

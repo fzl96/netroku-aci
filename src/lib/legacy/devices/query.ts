@@ -6,6 +6,7 @@ import { AuthenticationRequiredError, requireSession } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { serializeLegacyDate } from '@/lib/legacy/serialize'
 import type { LegacyPageSize } from '@/lib/legacy/query'
+import type { CollectionMode } from '@/lib/legacy/collection/contract'
 import { buildLegacyDeviceWhere, LEGACY_DEVICE_ORDER_BY } from './filters'
 import type { LegacyDevicePageParams } from './params'
 
@@ -29,6 +30,7 @@ const DEVICE_SELECT = {
   lastHealthSyncAt: true,
   lastInterfaceSyncAt: true,
   lastEndpointSyncAt: true,
+  collection: { select: { enabled: true, mode: true, managementIp: true, deviceType: true } },
 } satisfies Prisma.LegacyDeviceSelect
 
 type StoredLegacyDevice = Prisma.LegacyDeviceGetPayload<{ select: typeof DEVICE_SELECT }>
@@ -50,6 +52,7 @@ export type LegacyDeviceRow = {
   lastHealthSyncAt: string | null
   lastInterfaceSyncAt: string | null
   lastEndpointSyncAt: string | null
+  collection: { enabled: boolean; mode: CollectionMode } | null
 }
 
 export type LegacyDeviceSummary = {
@@ -118,8 +121,8 @@ function serializeDevice(record: StoredLegacyDevice): LegacyDeviceRow {
     id: record.id,
     site: record.site,
     hostname: record.hostname,
-    managementIp: record.managementIp,
-    deviceType: record.deviceType,
+    managementIp: record.collection?.managementIp ?? record.managementIp,
+    deviceType: record.collection?.deviceType ?? record.deviceType,
     vendor: record.vendor,
     model: record.model,
     serialNumber: record.serialNumber,
@@ -131,6 +134,9 @@ function serializeDevice(record: StoredLegacyDevice): LegacyDeviceRow {
     lastHealthSyncAt: serializeLegacyDate(record.lastHealthSyncAt),
     lastInterfaceSyncAt: serializeLegacyDate(record.lastInterfaceSyncAt),
     lastEndpointSyncAt: serializeLegacyDate(record.lastEndpointSyncAt),
+    collection: record.collection
+      ? { enabled: record.collection.enabled, mode: record.collection.mode }
+      : null,
   }
 }
 
@@ -146,9 +152,21 @@ export async function getLegacyDeviceSummary(): Promise<LegacyDeviceSummary> {
           prisma.legacyDevice.count({
             where: {
               OR: [
-                { lastHealthSyncAt: null },
-                { lastInterfaceSyncAt: null },
-                { lastEndpointSyncAt: null },
+                {
+                  AND: [
+                    {
+                      OR: [
+                        { collection: null },
+                        { collection: { mode: { in: ['monitor', 'all'] } } },
+                      ],
+                    },
+                    { OR: [{ lastHealthSyncAt: null }, { lastInterfaceSyncAt: null }] },
+                  ],
+                },
+                {
+                  lastEndpointSyncAt: null,
+                  OR: [{ collection: null }, { collection: { mode: { in: ['endpoint', 'all'] } } }],
+                },
               ],
             },
           }),
@@ -166,21 +184,27 @@ export async function getLegacyDeviceFilterOptions(): Promise<LegacyDeviceFilter
   return readDeviceData(() =>
     unstable_cache(
       async () => {
-        const [siteRows, typeRows] = await Promise.all([
+        const [siteRows, unmanagedTypes, managedTypes] = await Promise.all([
           prisma.legacyDevice.findMany({
             distinct: ['site'],
             select: { site: true },
             orderBy: { site: 'asc' },
           }),
           prisma.legacyDevice.findMany({
+            where: { collection: null },
             distinct: ['deviceType'],
             select: { deviceType: true },
-            orderBy: { deviceType: 'asc' },
+          }),
+          prisma.legacyCollectionDevice.findMany({
+            distinct: ['deviceType'],
+            select: { deviceType: true },
           }),
         ])
         return {
           siteOptions: siteRows.map((row) => row.site),
-          typeOptions: typeRows.map((row) => row.deviceType),
+          typeOptions: [
+            ...new Set([...unmanagedTypes, ...managedTypes].map((row) => row.deviceType)),
+          ].sort(),
         }
       },
       ['legacy-devices', 'filter-options'],

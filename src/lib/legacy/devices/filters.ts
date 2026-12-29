@@ -11,20 +11,24 @@ export function buildLegacyDeviceWhere(
 ): Prisma.LegacyDeviceWhereInput {
   const and: Prisma.LegacyDeviceWhereInput[] = []
   if (filters.sites?.length) and.push({ site: { in: filters.sites } })
-  if (filters.deviceTypes?.length) and.push({ deviceType: { in: filters.deviceTypes } })
+  if (filters.deviceTypes?.length) {
+    const deviceType = { in: filters.deviceTypes }
+    and.push({ OR: [{ collection: null, deviceType }, { collection: { is: { deviceType } } }] })
+  }
   const query = filters.query?.trim()
   if (query) {
+    const contains = { contains: query, mode: 'insensitive' } as const
     and.push({
       OR: [
-        { site: { contains: query, mode: 'insensitive' } },
-        { hostname: { contains: query, mode: 'insensitive' } },
-        { managementIp: { contains: query, mode: 'insensitive' } },
-        { deviceType: { contains: query, mode: 'insensitive' } },
-        { vendor: { contains: query, mode: 'insensitive' } },
-        { model: { contains: query, mode: 'insensitive' } },
-        { serialNumber: { contains: query, mode: 'insensitive' } },
-        { softwareVersion: { contains: query, mode: 'insensitive' } },
-        { location: { contains: query, mode: 'insensitive' } },
+        { site: contains },
+        { hostname: contains },
+        { collection: null, OR: [{ managementIp: contains }, { deviceType: contains }] },
+        { collection: { is: { OR: [{ managementIp: contains }, { deviceType: contains }] } } },
+        { vendor: contains },
+        { model: contains },
+        { serialNumber: contains },
+        { softwareVersion: contains },
+        { location: contains },
       ],
     })
   }

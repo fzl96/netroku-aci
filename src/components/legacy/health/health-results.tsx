@@ -34,7 +34,7 @@ function LegacyHealthResultsContent({ results }: { results: LegacyHealthResultsD
       <LegacyEmptyState
         icon={<IconHeartbeat size={24} />}
         title="No legacy health samples"
-        description="Run legacy_sync.py monitor or all to collect health measurements and logs."
+        description="Run collection from Legacy Devices for devices in monitor or all mode."
       />
     )
   }

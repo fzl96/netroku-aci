@@ -3,10 +3,10 @@ import { headers } from 'next/headers'
 import { auth } from '@/lib/auth'
 
 const AUTH_PAGES = ['/signin']
-// Legacy ingestion routes authenticate machines with their own dedicated bearer token.
+// Legacy machine routes authenticate with their own bearer tokens.
 const PUBLIC_PREFIXES = ['/docs', '/api/ingest/legacy']
 // Docs are public, and their Cmd/Ctrl+K search calls /api/search — keep it reachable without a session.
-const PUBLIC_PAGES = ['/', '/api/search']
+const PUBLIC_PAGES = ['/', '/api/search', '/api/internal/legacy-collection']
 
 export function shouldRedirectUnauthenticated(session: unknown, pathname: string) {
   const isAuthPage = AUTH_PAGES.includes(pathname)

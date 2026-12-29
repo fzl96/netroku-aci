@@ -89,7 +89,7 @@ function emptyCopy(state: LegacyInterfaceListState) {
   }
   return {
     title: 'No legacy interfaces found',
-    description: 'Run legacy_sync.py monitor or all to collect interfaces.',
+    description: 'Run collection from Legacy Devices for devices in monitor or all mode.',
   }
 }
 

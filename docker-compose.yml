@@ -76,6 +76,19 @@ services:
       - netroku-automation:/data
       - ${AUTOMATION_BACKUP_VOLUME:-netroku-backups}:/backups
 
+  legacy-worker:
+    build: ./automation
+    init: true
+    restart: unless-stopped
+    command: ['python', 'legacy_worker.py']
+    environment:
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+      LEGACY_APP_URL: http://app:3000
+      LEGACY_COLLECTION_WORKERS: ${LEGACY_COLLECTION_WORKERS:-20}
+    depends_on:
+      app:
+        condition: service_healthy
+
   scheduler:
     build:
       context: .

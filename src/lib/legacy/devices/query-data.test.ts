@@ -49,6 +49,7 @@ mock.module('@/lib/auth', () => ({ AuthenticationRequiredError, requireSession }
 mock.module('@/lib/prisma', () => ({
   prisma: {
     legacyDevice: { findMany: deviceFindMany, count: deviceCount },
+    legacyCollectionDevice: { findMany: async () => [{ deviceType: 'cisco_xe' }] },
   },
 }))
 mock.module('next/cache', () => ({
@@ -123,6 +124,7 @@ describe('getLegacyDeviceResults', () => {
       lastHealthSyncAt: '2026-01-03T00:00:00.000Z',
       lastInterfaceSyncAt: null,
       lastEndpointSyncAt: null,
+      collection: null,
     })
     expect(results.rows[0]).not.toHaveProperty('secret')
   })
@@ -176,7 +178,7 @@ describe('getLegacyDeviceFilterOptions', () => {
   it('returns the distinct site and device-type options', async () => {
     expect(await query.getLegacyDeviceFilterOptions()).toEqual({
       siteOptions: ['hq', 'dc1'],
-      typeOptions: ['router', 'switch'],
+      typeOptions: ['cisco_xe', 'router', 'switch'],
     })
   })
 })

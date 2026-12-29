@@ -3,6 +3,8 @@ import { buildLegacyDeviceWhere, LEGACY_DEVICE_ORDER_BY } from './filters'
 
 describe('legacy device queries', () => {
   it('combines identity search with site and type filters', () => {
+    const deviceType = { in: ['cisco_ios'] }
+    const contains = { contains: '9300', mode: 'insensitive' }
     expect(
       buildLegacyDeviceWhere({
         query: '9300',
@@ -12,13 +14,13 @@ describe('legacy device queries', () => {
     ).toEqual({
       AND: [
         { site: { in: ['Jakarta'] } },
-        { deviceType: { in: ['cisco_ios'] } },
+        { OR: [{ collection: null, deviceType }, { collection: { is: { deviceType } } }] },
         {
           OR: [
             { site: { contains: '9300', mode: 'insensitive' } },
             { hostname: { contains: '9300', mode: 'insensitive' } },
-            { managementIp: { contains: '9300', mode: 'insensitive' } },
-            { deviceType: { contains: '9300', mode: 'insensitive' } },
+            { collection: null, OR: [{ managementIp: contains }, { deviceType: contains }] },
+            { collection: { is: { OR: [{ managementIp: contains }, { deviceType: contains }] } } },
             { vendor: { contains: '9300', mode: 'insensitive' } },
             { model: { contains: '9300', mode: 'insensitive' } },
             { serialNumber: { contains: '9300', mode: 'insensitive' } },

@@ -22,8 +22,19 @@ import type {
 import { LegacyDeviceDrawer } from './device-drawer'
 import { LegacyDeviceRegionError } from './device-region-error'
 
-function LegacyDeviceResultsContent({ results }: { results: LegacyDeviceResultsData }) {
-  const [selected, setSelected] = useState<LegacyDeviceRow | null>(null)
+function collectionLabel(row: LegacyDeviceRow) {
+  if (!row.collection) return 'Unmanaged'
+  return row.collection.enabled ? 'Enabled' : 'Paused'
+}
+
+function LegacyDeviceResultsContent({
+  results,
+  canManage,
+}: {
+  results: LegacyDeviceResultsData
+  canManage: boolean
+}) {
+  const [selected, setSelected] = useState<string | null>(null)
   const { rows, page, pageSize, total } = results
   const selectedId = useSearchParams().get('selected')
 
@@ -34,7 +45,7 @@ function LegacyDeviceResultsContent({ results }: { results: LegacyDeviceResultsD
         <LegacyEmptyState
           icon={<IconServer2 size={24} />}
           title="No legacy devices found"
-          description="Run legacy_sync.py monitor, endpoint, or all to register devices, or clear the current filters."
+          description="Import a device CSV to register devices, or clear the current filters."
         />
       </>
     )
@@ -55,6 +66,7 @@ function LegacyDeviceResultsContent({ results }: { results: LegacyDeviceResultsD
                   'Platform',
                   'Model / Serial',
                   'Software',
+                  'Collection',
                 ].map((label) => (
                   <th key={label} className={DENSE_TABLE_HEAD_CLS}>
                     {label}
@@ -67,7 +79,7 @@ function LegacyDeviceResultsContent({ results }: { results: LegacyDeviceResultsD
                 <tr
                   key={row.id}
                   data-search-selected={selectedId === row.id || undefined}
-                  onClick={() => setSelected(row)}
+                  onClick={() => setSelected(row.id)}
                   className="cursor-pointer border-b border-border/70 hover:bg-muted/60 data-[search-selected=true]:bg-primary/10"
                 >
                   <td className="px-4 py-3 font-semibold whitespace-nowrap text-foreground">
@@ -86,6 +98,7 @@ function LegacyDeviceResultsContent({ results }: { results: LegacyDeviceResultsD
                     <div className="text-[10px] text-faint">{row.serialNumber || 'No serial'}</div>
                   </td>
                   <td className="px-4 py-3 text-muted-foreground">{row.softwareVersion || '—'}</td>
+                  <td className="px-4 py-3 text-muted-foreground">{collectionLabel(row)}</td>
                 </tr>
               ))}
             </tbody>
@@ -96,7 +109,7 @@ function LegacyDeviceResultsContent({ results }: { results: LegacyDeviceResultsD
             <DataCard
               key={row.id}
               className={selectedId === row.id ? 'ring-2 ring-primary/40' : undefined}
-              onClick={() => setSelected(row)}
+              onClick={() => setSelected(row.id)}
             >
               <DataCardHeader trailing={<span className="text-[10px] text-faint">{row.site}</span>}>
                 <DataCardTitle>{row.hostname}</DataCardTitle>
@@ -105,24 +118,31 @@ function LegacyDeviceResultsContent({ results }: { results: LegacyDeviceResultsD
                 <DataCardRow label="IP" value={row.managementIp} />
                 <DataCardRow label="Model" value={row.model || 'Not reported'} />
                 <DataCardRow label="Software" value={row.softwareVersion || 'Not reported'} />
+                <DataCardRow label="Collection" value={collectionLabel(row)} />
               </DataCardBody>
             </DataCard>
           ))}
         </div>
         <LegacyPagination page={page} pageSize={pageSize} total={total} />
       </div>
-      <LegacyDeviceDrawer device={selected} onClose={() => setSelected(null)} />
+      <LegacyDeviceDrawer
+        device={rows.find((row) => row.id === selected) ?? null}
+        canManage={canManage}
+        onClose={() => setSelected(null)}
+      />
     </>
   )
 }
 
 export function LegacyDeviceResults({
   dataPromise,
+  canManage,
 }: {
   dataPromise: Promise<LegacyDeviceLoadState<LegacyDeviceResultsData>>
+  canManage: boolean
 }) {
   const state = use(dataPromise)
   if (state.kind === 'unauthorized') return <LegacyDeviceRegionError region="results" />
 
-  return <LegacyDeviceResultsContent results={state.data} />
+  return <LegacyDeviceResultsContent results={state.data} canManage={canManage} />
 }

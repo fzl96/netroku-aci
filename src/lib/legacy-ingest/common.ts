@@ -47,7 +47,7 @@ export interface LegacyApplyContext {
 
 type ApplyLegacyFeature = (context: LegacyApplyContext) => Promise<LegacyIngestCounts>
 
-interface LegacyDb {
+export interface LegacyDb {
   $transaction<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T>
   legacyDevice?: Pick<PrismaClient['legacyDevice'], 'findUnique'>
   legacyIngestReceipt?: Pick<PrismaClient['legacyIngestReceipt'], 'findUnique'>
@@ -62,6 +62,8 @@ export class IdempotencyConflictError extends Error {
 
 /** Safe, actionable rejection messages for configuration ownership/snapshot conflicts. */
 export class ConfigIngestConflictError extends Error {}
+
+export class CollectionLeaseExpiredError extends Error {}
 
 export function normalizeLegacyKey(value: string): string {
   return value.normalize('NFC').trim().toLocaleLowerCase('en-US')
@@ -252,3 +254,24 @@ export async function ingestLegacyFeature(
 }
 
 export const defaultLegacyDb = prisma as unknown as LegacyDb
+
+export function legacyWorkerDb(runId: string): LegacyDb {
+  return {
+    legacyDevice: prisma.legacyDevice,
+    legacyIngestReceipt: prisma.legacyIngestReceipt,
+    $transaction: (apply) =>
+      prisma.$transaction(async (tx) => {
+        // Allow concurrent feature writes while fencing a replacement worker claim
+        // until the current ingestion transaction is committed.
+        await tx.$queryRaw`SELECT id FROM legacy_collection_settings WHERE id = 1 FOR SHARE`
+        const active = await tx.legacyCollectionSettings.findUnique({
+          where: { id: 1, runId, leaseUntil: { gt: new Date() } },
+          select: { id: true },
+        })
+        if (!active) {
+          throw new CollectionLeaseExpiredError()
+        }
+        return apply(tx)
+      }),
+  }
+}

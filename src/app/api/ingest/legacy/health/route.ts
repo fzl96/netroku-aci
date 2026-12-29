@@ -9,6 +9,6 @@ export function POST(request: Request) {
     legacyHealthPayloadSchema,
     ingestLegacyHealth,
     'ingest.legacy.health',
-    { invalidateReads: invalidateLegacyHealthReads },
+    { allowWorker: true, invalidateReads: invalidateLegacyHealthReads },
   )
 }

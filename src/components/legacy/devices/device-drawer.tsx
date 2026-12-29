@@ -1,5 +1,8 @@
 'use client'
 
+import { useState } from 'react'
+import { useRouter } from 'next/navigation'
+import { Button } from '@/components/ui/button'
 import {
   Sheet,
   SheetContent,
@@ -8,6 +11,8 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import type { LegacyDeviceRow } from '@/lib/legacy/devices/query'
+import { COLLECTION_MODES } from '@/lib/legacy/collection/contract'
+import { requestLegacyCollection } from './collection-request'
 
 function display(value: string | null): string {
   return value || 'Not reported'
@@ -19,9 +24,11 @@ function date(value: string | null): string {
 
 export function LegacyDeviceDrawer({
   device,
+  canManage,
   onClose,
 }: {
   device: LegacyDeviceRow | null
+  canManage: boolean
   onClose: () => void
 }) {
   const details = device
@@ -39,6 +46,10 @@ export function LegacyDeviceDrawer({
         ['Health collected', date(device.lastHealthSyncAt)],
         ['Interfaces collected', date(device.lastInterfaceSyncAt)],
         ['Endpoints collected', date(device.lastEndpointSyncAt)],
+        [
+          'Collection mode',
+          device.collection ? COLLECTION_MODES[device.collection.mode] : 'Unmanaged',
+        ],
       ]
     : []
 
@@ -64,7 +75,49 @@ export function LegacyDeviceDrawer({
             </div>
           ))}
         </dl>
+        {canManage && device?.collection && (
+          <DeviceCollectionToggle
+            key={`${device.id}:${device.collection.enabled}`}
+            deviceId={device.id}
+            enabled={device.collection.enabled}
+          />
+        )}
       </SheetContent>
     </Sheet>
+  )
+}
+
+function DeviceCollectionToggle({ deviceId, enabled }: { deviceId: string; enabled: boolean }) {
+  const router = useRouter()
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+  const [current, setCurrent] = useState<boolean | null>(null)
+  const collecting = current ?? enabled
+
+  async function toggle() {
+    setPending(true)
+    setError('')
+    try {
+      await requestLegacyCollection({ action: 'device', deviceId, enabled: !collecting })
+      setCurrent(!collecting)
+      router.refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update device collection.')
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <div className="space-y-2 px-4 pb-4">
+      <Button size="sm" variant="outline" disabled={pending} onClick={() => void toggle()}>
+        {collecting ? 'Pause collection' : 'Resume collection'}
+      </Button>
+      {error && (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
   )
 }

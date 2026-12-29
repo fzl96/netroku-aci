@@ -574,10 +574,48 @@ model LegacyDevice {
   interfaces       LegacyInterfaceSnapshot[]
   interfaceSamples LegacyInterfaceSample[]
   endpoints        LegacyEndpoint[]
+  collection       LegacyCollectionDevice?
 
   @@unique([siteKey, hostnameKey])
   @@index([active, lastSeenAt])
   @@map("legacy_device")
+}
+
+enum LegacyCollectionMode {
+  monitor
+  endpoint
+  all
+}
+
+model LegacyCollectionDevice {
+  deviceId     String               @id
+  device       LegacyDevice         @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  managementIp String
+  deviceType   String
+  encUsername  String
+  encPassword  String
+  mode         LegacyCollectionMode
+  enabled      Boolean              @default(true)
+
+  @@map("legacy_collection_device")
+}
+
+model LegacyCollectionSettings {
+  id              Int       @id @default(1)
+  enabled         Boolean   @default(false)
+  intervalMinutes Int       @default(30)
+  nextRunAt       DateTime?
+  requestedAt     DateTime?
+  runId           String?
+  startedAt       DateTime?
+  leaseUntil      DateTime?
+  lastRun         Json?
+  arpLookup       Json?
+  arpFileCount    Int       @default(0)
+  arpEntryCount   Int       @default(0)
+  arpUpdatedAt    DateTime?
+
+  @@map("legacy_collection_settings")
 }
 
 model LegacyIngestReceipt {
