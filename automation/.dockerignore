@@ -1,5 +1,8 @@
 *
 !*.py
+test_*.py
+!advisory_feed.json.gz
+!requirements-browser.txt
 !commands.txt
 !branch_commands.txt
 !requirements.txt
