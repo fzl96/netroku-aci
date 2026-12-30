@@ -13,8 +13,6 @@ services:
       db:
         condition: service_healthy
 
-    command: bunx prisma@6 migrate deploy
-
   app:
     restart: unless-stopped
     build:
