@@ -40,13 +40,17 @@ BGP_CONFIG = """router bgp 65001
  address-family ipv4
   neighbor 198.51.100.1 route-map TO-WAN out
 """
+RECEIVED = (
+    "show ip bgp neighbors 198.51.100.1 received-routes | include Network"
+    "|Total number of prefixes|203[.]0[.]113[.]0|198[.]51[.]100[.]0|%|not enabled"
+)
 ROUTER = {
     audit.VERSION: VERSION,
     "show bootvar": "BOOT variable = bootflash:c1100-universalk9.17.12.04.SPA.bin,1;",
     audit.AAA: AAA,
     audit.NTP: "Clock is synchronized, stratum 3, reference is 192.0.2.20",
     audit.PEERS: "*~192.0.2.20     198.51.100.9     2     42     64   377  1.0   0.1  0.2",
-    audit.TIME: "service timestamps log datetime msec localtime show-timezone\nntp server 192.0.2.20",
+    audit.TIME: "service timestamps debug datetime localtime\nservice timestamps log datetime msec localtime show-timezone\nclock timezone WIB 7 0\nntp server 192.0.2.20",
     audit.SNMP: f"snmp-server community {SECRET} RO 10",
     audit.BGP: BGP,
     audit.BGP_CONFIG: BGP_CONFIG,
@@ -86,8 +90,10 @@ def test_router_and_clock_after_every_command():
     assert (row["SNMP RO"], row["SNMP RW"], row["SNMP without ACL"]) == (1, 0, 0)
     assert row["Findings"] == "BGP neighbor down"
     assert neighbors == [
-        ["198.51.100.1", "65010", "Established", 181, "FROM-WAN", "TO-WAN", "=primary"],
-        ["198.51.100.5", "65020", "Idle (Admin)", "", "", "", ""],
+        ["198.51.100.1", "65001", "65010", "Established", 181]
+        + ["FROM-WAN", "TO-WAN", "=primary", "", "None"],
+        ["198.51.100.5", "65001", "65020", "Idle (Admin)", "", "", "", ""]
+        + ["", "Not established"],
     ]
     assert SECRET not in str((row, neighbors))
     assert device.sent[1::2] == [audit.CLOCK] * (len(device.sent) // 2)
@@ -124,6 +130,7 @@ def test_switch_findings():
         "Login does not use an AAA server",
         "NTP not synchronized",
         "Log timestamps are not local time",
+        "Debug timestamps are not local time",
         "SNMP write community",
         "SNMP community without ACL",
     ]
@@ -138,11 +145,18 @@ def test_expected_values():
         "prefixes": ["203.0.113.0/24", "198.51.100.0/24"],
         "vlan": [33],
         "host": [78],
+        "route_in": ["RECEIVE"],
+        "route_out": ["SEND"],
+        "lists": [2],
     }
     replies = {
         **ROUTER,
-        "show ip bgp 203.0.113.0/24": "BGP routing table entry for 203.0.113.0/24, version 5",
-        "show ip bgp 198.51.100.0/24": "% Network not in table",
+        RECEIVED: "     Network          Next Hop            Metric LocPrf Weight Path\n"
+        " *>  203.0.113.0/24   198.51.100.0                           0 65010 i",
+        audit.ROUTE_MAPS: "route-map FROM-WAN permit 10\nroute-map SEND permit 10",
+        audit.COMMUNITY_LISTS: "ip community-list standard ONE permit 65001:1\n"
+        "ip community-list standard ONE permit 65001:2\n"
+        "ip community-list expanded TWO permit 65001:.*",
         audit.INTERFACES: """interface GigabitEthernet0/0/1.33
  encapsulation dot1Q 33
  ip address 192.0.2.78 255.255.255.240 secondary
@@ -151,17 +165,27 @@ interface Vlan330
  ip address 192.0.2.178 255.255.255.0
 """,
     }
-    row, _, _ = summary(replies, expected)
+    row, neighbors, _ = summary(replies, expected)
+    assert row["Other AAA servers"] == "192.0.2.12"
+    assert row["BGP community lists"] == "2/2"
+    # The address of a next hop is not a received prefix.
+    assert neighbors[0][-2:] == [
+        "1/2",
+        "Route map in is not RECEIVE, which does not exist on the router; "
+        "Route map out is not SEND; Not received: 198.51.100.0",
+    ]
     assert row["Missing AAA servers"] == "192.0.2.13"
     assert row["Missing NTP servers"] == "192.0.2.21"
-    assert row["Expected SNMP found"] == "1/2"
-    assert row["Missing BGP prefixes"] == "198.51.100.0/24"
+    assert row["Expected SNMP found"] == "1/2, missing no. 2"
+    assert row["Missing BGP prefixes"] == "198.51.100.0"
     assert row["VLAN address"] == "GigabitEthernet0/0/1.33 192.0.2.77"
     assert row["Findings"].split("; ") == [
         "AAA server missing",
         "NTP server missing",
         "Expected SNMP community missing",
         "BGP neighbor down",
+        "BGP route map in is not RECEIVE",
+        "BGP route map out is not SEND",
         "BGP prefix missing",
         "VLAN 33 address does not end in .78",
     ]
@@ -187,6 +211,7 @@ def test_changes_keep_the_last_readable_values():
     changed = {
         **ROUTER,
         audit.NTP: "Clock is unsynchronized",
+        audit.PEERS: "",
         audit.BGP: BGP.replace("Idle (Admin)", "12"),
     }
     rows, state = step(state, changed)
@@ -204,13 +229,43 @@ def test_changes_keep_the_last_readable_values():
     assert "NTP not synchronized" in state["findings"]
 
 
+def test_ntp_states():
+    star = "*~{}  {}  4  42  64  377  1.0  0.5  0.2"
+    synced, lost = "Clock is synchronized, stratum 5", "Clock is unsynchronized"
+    good = star.format("192.0.2.20", "198.51.100.9")
+    assert audit.ntp(synced, good)[0] == audit.ntp(None, good)[0] == "Synchronized"
+    assert audit.ntp(synced, good)[2] == "Stratum 4, reach 377, offset 0.5 ms"
+    assert audit.ntp(lost, good)[0] == "Conflict"
+    assert (
+        audit.ntp(lost, " ~192.0.2.20 .INIT. 16 - 64 0 0 0 1")[0] == "Not synchronized"
+    )
+    assert audit.ntp(synced, star.format("127.127.1.1", ".LOCL."))[0] == "Local clock"
+    assert audit.ntp(None, None)[0] == audit.UNREADABLE
+
+
+def test_inherited_route_maps_and_missing_time_zone():
+    replies = {
+        **ROUTER,
+        audit.BGP_CONFIG: "router bgp 65001\n neighbor 198.51.100.1 inherit peer-policy P",
+        "show ip bgp neighbors 198.51.100.1": " For address family: IPv4 Unicast\n"
+        "  Route map for incoming advertisements is RECEIVE\n"
+        " For address family: VPNv4 Unicast\n"
+        "  Route map for outgoing advertisements is OTHER\n",
+        audit.TIME: "service timestamps log datetime localtime",
+    }
+    row, neighbors, _ = summary(replies, {"route_in": ["RECEIVE"]})
+    assert neighbors[0][5:7] == ["RECEIVE", ""] and neighbors[0][-1] == "None"
+    assert "so local time is UTC" in row["Findings"]
+
+
 def test_boot_and_allowlist():
     stack = "Current Boot Variables:\nBOOT variable = flash:a.bin;\nBoot Variables on next reload:\nBOOT variable = flash:b.bin;"
     assert audit.boot(stack) == "flash:b.bin"
     assert audit.boot("BOOT variable does not exist") == ""
     assert audit.boot("unexpected") is None
-    with pytest.raises(ValueError):
-        audit.Session(Device({})).show("configure terminal")
+    for command in ("configure terminal", "show ip bgp neighbors 192.0.2.1 ; reload"):
+        with pytest.raises(ValueError):
+            audit.Session(Device({})).show(command)
 
 
 @pytest.fixture
@@ -226,40 +281,31 @@ def client(tmp_path, monkeypatch):
 
 def test_run_through_worker(client, monkeypatch):
     url = "/work?feature=branch-audit"
-    rows = [f"router-{n};192.0.2.{n};cisco_ios;operator;{SECRET}" for n in (1, 2, 3)]
+    monkeypatch.setattr(audit, "ping", lambda ip: "OK")
+    monkeypatch.setattr(audit, "port_open", lambda ip, port=22: port == 22)
+    account = {"username": "operator", "password": SECRET}
+    accounts = {"action": "save", "accounts": {"Primary": account}}
     form = {
         "action": "save",
         "workers": {"Devices": 3},
         "options": {"snmp": SECRET, "aaa": "192.0.2.11, 192.0.2.12"},
     }
 
-    def save(csv):
-        return client.post(url, json={**form, "uploads": {"Devices": csv}})
+    def save(text):
+        return client.post(url, json={**form, "targets": {"Devices": text}})
 
-    for bad in (
-        rows[0].replace("cisco_ios", "cisco_nxos"),
-        rows[0] + "\n" + rows[0].replace("router-1", "other"),
-    ):
-        response = save(bad)
-        assert response.status_code == 400 and SECRET.encode() not in response.data
-    assert save("\n".join(rows)).status_code == 200
+    assert save("192.0.2.1\nnot-an-address").status_code == 400
+    assert save("192.0.2.1 192.0.2.2, 192.0.2.3").status_code == 200
+    # Nothing runs before an account is saved.
+    assert client.post(url, json={"action": "run"}).status_code == 400
+    assert client.post("/work?feature=access", json=accounts).status_code == 200
 
     saved = client.get(url).json["settings"]["options"]
     assert SECRET not in str(saved)
     assert [o["saved"] for o in saved if o["key"] == "snmp"] == [1]
-    assert (
-        client.post(
-            url, json={**form, "uploads": {}, "options": {"aaa": "x"}}
-        ).status_code
-        == 400
-    )
+    assert client.post(url, json={**form, "options": {"aaa": "x"}}).status_code == 400
     # A blank secret keeps the saved value.
-    assert (
-        client.post(
-            url, json={**form, "uploads": {}, "options": {"snmp": ""}}
-        ).status_code
-        == 200
-    )
+    assert client.post(url, json={**form, "options": {"snmp": ""}}).status_code == 200
     assert client.get(url).json["settings"]["options"][2]["saved"] == 1
 
     devices = []
@@ -286,11 +332,15 @@ def test_run_through_worker(client, monkeypatch):
 
     book = load_workbook(os.path.join(run["folder"], "branch-audit.xlsx"))
     assert [r[2] for r in book["Summary"].iter_rows(min_row=2, values_only=True)] == [
-        "OK",
+        "OK, SSH primary",
         "Authentication failed",
         "Unreachable",
     ]
-    assert book["BGP neighbors"]["I2"].data_type == "s"
+    assert book["BGP neighbors"]["J2"].data_type == "s"
+    header, first, second, _ = book["Access"].values
+    assert header[2:5] == ("Ping", "SSH primary", "Telnet primary")
+    assert first[2:5] == ("OK", "OK", "Not needed")
+    assert second[3:5] == ("Authentication failed", "Port closed")
     text = str([list(s.values) for s in book]) + str(run)
     assert SECRET not in text
     assert collectors.webex("branch-audit", {"webex": "environment"}) == ("", "")

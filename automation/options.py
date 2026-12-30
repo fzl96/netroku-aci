@@ -1,4 +1,7 @@
-"""Site-specific values an administrator enters in Settings. None are shipped as defaults."""
+"""Values an administrator can change in Settings.
+
+VLANs, names and counts have working defaults. Addresses and credentials never do.
+"""
 
 import ipaddress
 import re
@@ -28,46 +31,66 @@ OPTIONS = {
             "prefixes",
             "BGP prefixes",
             "prefixes",
-            "Prefixes each router with BGP neighbors must know, such as 192.0.2.0/24.",
+            "Prefixes every established BGP neighbor must send, such as 192.0.2.0/24.",
         ),
         field(
-            "vlan", "VLAN to check", "vlans", "One VLAN interface to check on routers."
+            "vlan",
+            "VLAN to check",
+            "vlans",
+            "One VLAN interface to check on routers.",
+            "33",
         ),
         field(
             "host",
             "Expected last octet",
             "octets",
             "Last octet of the primary address on that VLAN.",
+            "78",
         ),
-    ],
-    "branch-discovery": [
         field(
-            "hosts",
-            "Switch address range",
-            "octets",
-            "Last octets used by switches, such as 65-80. Leave blank to use CDP only.",
+            "route_in",
+            "Route map in",
+            "name",
+            "Route map every established BGP neighbor must use for received routes.",
+            "REC-COMM",
         ),
-    ],
-    "security-advisories": [
         field(
-            "client",
-            "Cisco API client ID",
-            "secrets",
-            "From an application at apiconsole.cisco.com with access to the PSIRT openVuln API.",
+            "route_out",
+            "Route map out",
+            "name",
+            "Route map every established BGP neighbor must use for sent routes.",
+            "SET-COMM",
         ),
-        field("secret", "Cisco API client secret", "secrets", "Stored encrypted."),
+        field(
+            "lists",
+            "BGP community lists",
+            "count",
+            "Number of community lists each router with BGP neighbors must have.",
+            "5",
+        ),
     ],
     "cutover": [
         field(
-            "vlans", "User VLANs", "vlans", "VLANs the router serves after a rollback."
+            "vlans",
+            "User VLANs",
+            "vlans",
+            "VLANs the router serves after a rollback.",
+            "30 32 34",
         ),
         field(
             "p2p",
             "SD-WAN handoff VLAN",
             "vlans",
             "Access VLAN of the port that links to the SD-WAN device.",
+            "40",
         ),
-        field("protected", "Protected VLANs", "vlans", "VLANs that must never change."),
+        field(
+            "protected",
+            "Protected VLANs",
+            "vlans",
+            "VLANs that must never change.",
+            "33",
+        ),
         field(
             "clients",
             "Clients that keep a VLAN on",
@@ -76,23 +99,18 @@ OPTIONS = {
             "5",
         ),
         field(
-            "hosts",
-            "Switch address range",
-            "octets",
-            "Last octets used by switches, such as 65-80. Finds switches that CDP does not show. Leave blank to use CDP only.",
-        ),
-        field(
             "keywords",
             "SD-WAN trunk keywords",
             "words",
             "Words in the description of the trunk to the SD-WAN device.",
-            "SDWAN SD-WAN SD_WAN",
+            "PALO PALLO ION SDWAN SD-WAN SD_WAN SWAN PRISMA GATEWAY GW",
         ),
         field(
             "ouis",
             "SD-WAN MAC prefixes",
             "ouis",
             "First three bytes of SD-WAN device MAC addresses. Finds trunks without a clear description.",
+            "8c367a",
         ),
     ],
 }
@@ -125,6 +143,11 @@ def parse(kind, text):
     if kind == "count":
         found = numbers(text, 1, 999)
         if len(found) > 1:
+            raise ValueError
+        return found
+    if kind == "name":
+        found = items(text)
+        if len(found) > 1 or not all(re.fullmatch(r"[\w.:-]{1,63}", i) for i in found):
             raise ValueError
         return found
     if kind == "octets":

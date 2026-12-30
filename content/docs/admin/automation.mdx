@@ -26,9 +26,15 @@ Select **Generate**, enter the branch name, IP and required parameters, then cho
 
 **History** lets you search by branch, IP, template or person and view or download previous files. Deleting a template preserves its generated files. Deleting a history entry also deletes the corresponding text file.
 
+## Accounts and addresses
+
+Branch Audit, Branches & HO, Cutover, Security Advisories and WLC Checklist share the same logins. Select **Accounts** on any of them and save the primary and secondary device login once. Wireless controllers and Catalyst Center can have their own login.
+
+Then type or paste IP addresses, or choose devices from Catalyst Center. No file is needed. A line with one address can include a name, such as `192.0.2.1 East`.
+
 ## Branch Audit
 
-Upload the branch routers and switches, then select **Run now** or set a schedule. The worker signs in to each device directly and only runs `show` commands. Open `branch-audit.xlsx` to review access, IOS version and boot variable, AAA, NTP, SNMP and BGP. The **Findings** column lists what needs attention. **Not readable** means the device rejected a command or returned unfamiliar output.
+Enter router or switch addresses and start the audit, or set a schedule. Choose **Find switches from routers** to include the switches behind each router. The worker signs in to each device directly and only runs `show` commands. Open `branch-audit.xlsx` to review access, IOS version and boot variable, AAA, NTP, SNMP and BGP. The **Findings** column lists what needs attention. **Not readable** means the device rejected a command or returned unfamiliar output.
 
 SNMP community strings, AAA keys and raw output are not saved. Results are not sent to Webex.
 
@@ -36,23 +42,25 @@ To compare against your own standard, open **Settings** and fill in **Options**.
 
 ## Branches & HO
 
-Upload branch routers and head-office devices. The worker finds the switches behind each router and records models and serial numbers in `branches.xlsx`. Devices that disappear are kept as **Not found**.
+Enter branch routers and head-office devices. The worker finds the switches behind each router and records models and serial numbers in `branches.xlsx`. Devices that disappear are kept as **Not found**.
 
 ## Cutover
 
-1. Upload the router for each site, then fill in **Branch rules**. The check finds the switches and signs in with the router account.
-2. Select **Run check** and review the position and steps for each branch. A check never changes a device.
-3. If an operator has enabled changes on the server, choose a direction, select branches and type the confirmation phrase.
+1. Review **Branch rules**, which are already filled in, then enter the branch router addresses. The check finds the switches.
+2. Select **Check** and review the position and steps for each branch. A check never changes a device.
+3. Choose a direction, select branches and type the confirmation phrase. **Stop** ends the run before the next device.
+
+Checked branches stay in the list, so a branch can be moved back without a new check. Every device is still read again before the first change.
 
 **Rollback to router** also turns on other router VLANs that have clients, and is not saved on the devices. **Rollout to SD-WAN** shuts them again and is saved. A branch that no longer matches its check is left unchanged. If a step fails, that branch stops where it is. Review its result before trying again.
 
 ## Security Advisories
 
-Enter the Cisco API client ID and secret in **Settings**, upload devices and select **Run now**. Open **Findings** to see whether each advisory affects a device, needs a manual check or does not apply, with the reason. **Not checked** means the lookup did not complete.
+Enter device addresses and start the check. No Cisco account or API key is needed. **Devices** gives a status, the recommended release and the releases to pass on the way. **Findings** shows whether each advisory affects a device, needs a manual check or does not apply, with the reason.
 
 ## WLC Checklist
 
-Upload the wireless controllers and set a daily schedule. Each run produces a Word document with screenshots of each controller's web page and a workbook that lists clients without a working address.
+Enter the wireless controller addresses and set a daily schedule. Each run produces a Word document with screenshots of each controller's web page and a workbook that lists clients without a working address.
 
 ## Health Check
 

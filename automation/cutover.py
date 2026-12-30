@@ -13,7 +13,6 @@ import hashlib
 import json
 import os
 import re
-import socket
 import threading
 import time
 
@@ -35,14 +34,17 @@ PHYSICAL = re.compile(
     re.I,
 )
 WAN = re.compile(r"(?<![A-Z])(MPLS|INET|INTERNET|LOOPBACK)(?![A-Z])")
-CHECK_MINUTES = 60
+# Words that name an SD-WAN device even when a WAN circuit is named too.
+WEAK = {"GATEWAY", "GW"}
 LINK_SECONDS = 30
 REMEMBER_DAYS = 30
+CHECKED = "checked.json"  # The latest check of every branch, beside the runs.
 DISCOVERY_ROUNDS = 4  # Switches can hang behind other switches.
 
 
 def enabled():
-    return os.getenv("AUTOMATION_CUTOVER", "").strip().lower() == "enabled"
+    setting = os.getenv("AUTOMATION_CUTOVER", "").strip().lower()
+    return setting not in ("off", "disabled", "false", "no", "0")
 
 
 def key(name):
@@ -152,8 +154,13 @@ def find_trunks(ports, addresses, neighbors, options, switches, known):
     the addresses that belong to branch switches or routers. `known` holds
     the trunks of this device that were identified by MAC address and is updated here.
     """
-    words = "|".join(map(re.escape, options["keywords"]))
-    named = re.compile(rf"(?<![A-Z])(?:{words})(?![A-Z])") if words else None
+
+    def pattern(keywords):
+        words = "|".join(map(re.escape, keywords))
+        return re.compile(rf"(?<![A-Z])(?:{words})(?![A-Z])") if words else None
+
+    named = pattern(options["keywords"])
+    strong = pattern([word for word in options["keywords"] if word not in WEAK])
     untouchable = {*options["p2p"], *options["protected"]}
     handoff = [
         p["name"]
@@ -166,7 +173,7 @@ def find_trunks(ports, addresses, neighbors, options, switches, known):
         seen = {mac[:10] for mac in addresses.get(key(name), set())}
         if len(seen) == 1:
             owners |= seen
-    trunks, review = [], []
+    trunks, review, notes = [], [], []
     for port in ports.values():
         if not port["trunk"] or not PHYSICAL.match(port["name"]):
             continue
@@ -195,14 +202,21 @@ def find_trunks(ports, addresses, neighbors, options, switches, known):
         ):
             reason = "it carries only protected or handoff VLANs"
         elif WAN.search(text) and not by_mac:
-            reason = "its description also names a WAN circuit"
+            # "TRUNK MPLS PALO" is the trunk when the handoff has its own port.
+            if handoff and strong and strong.search(text):
+                notes.append(
+                    f"{port['name']} names a WAN circuit and the SD-WAN device. It is used"
+                    f" as the trunk because the handoff is on {', '.join(handoff)}"
+                )
+            else:
+                reason = "its description also names a WAN circuit"
         elif re.search(r"(?<![A-Z])P2P(?![A-Z])", text) and not handoff:
             reason = "it may carry the SD-WAN handoff"
         if reason:
             review.append(f"Trunk {port['name']} needs a manual check: {reason}")
         else:
             trunks.append(port)
-    return trunks, review
+    return trunks, review + notes
 
 
 def blank(device, access):
@@ -297,14 +311,6 @@ def read_device(device, options, listed, known, connection=None):
     return state
 
 
-def port_open(ip, port=22):
-    try:
-        with socket.create_connection((ip, port), timeout=2):
-            return True
-    except OSError:
-        return False
-
-
 def discover(members, states, options, taken, first):
     """Devices to read next for one site: {address: how it was found}."""
     routers = [d for d in members if d["role"] == "router"]
@@ -319,7 +325,9 @@ def discover(members, states, options, taken, first):
         readable = any(s["role"] == "router" and s["access"] == "OK" for s in states)
         if readable and not found and len(members) == 1:
             addresses = [f"{prefix}.{host}" for host in options["hosts"]]
-            found = {ip: "scan" for ip in addresses if ip not in own and port_open(ip)}
+            found = {
+                ip: "scan" for ip in addresses if ip not in own and audit.port_open(ip)
+            }
     return {
         ip: how
         for ip, how in found.items()
@@ -363,8 +371,8 @@ def assess(site, states, listed, busy, memory):
     for state in states:
         label = f"{state['hostname']} ({state['ip']})"
         if state["access"] != "OK":
-            if state["found"] in ("ARP", "scan"):
-                # The address answered in the switch range but may be anything.
+            if state["found"]:
+                # The branch is decided on the devices that could be read.
                 notes.append(f"{state['ip']} was skipped: {state['access']}")
                 continue
             blocked.append(f"{label}: {state['access']}")
@@ -373,7 +381,7 @@ def assess(site, states, listed, busy, memory):
             if ip in listed:
                 continue
             if routers and directory.subnet(ip) == directory.subnet(routers[0]["ip"]):
-                blocked.append(f"{label}: neighbor switch {ip} was not read")
+                notes.append(f"{label}: neighbor switch {ip} was not read")
             else:
                 notes.append(
                     f"{label}: neighbor switch {ip} is outside this site's addresses"
@@ -487,28 +495,34 @@ def sites(devices):
     return found
 
 
-def approve(check, body, now):
-    """Validate an execution request against the check it was reviewed on."""
+def load(path):
+    try:
+        return json.loads(path.read_text(encoding="utf8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def store(path, data):
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(data), encoding="utf8")
+    temporary.replace(path)
+
+
+def approve(saved, body):
+    """Validate an execution request against the saved check of each branch.
+
+    An older check is fine: every device is read again, and a branch that no longer
+    matches its reviewed plan is left untouched.
+    """
     if not enabled():
-        raise ValueError(
-            "Cutover execution is off. Set AUTOMATION_CUTOVER=enabled on the worker."
-        )
-    result = json.loads(check["result"]) if check else {}
-    if not check or check["id"] != body.get("check") or "branches" not in result:
-        raise ValueError("Run a new check first. Only the latest check can be used.")
-    if result.get("mode") != "check" or check["status"] not in ("success", "partial"):
-        raise ValueError("Run a new check first. The last run was not a check.")
-    if now - check["finished"] > CHECK_MINUTES * 60:
-        raise ValueError(
-            f"This check is more than {CHECK_MINUTES} minutes old. Run a new check."
-        )
+        raise ValueError("Changes are off on this server (AUTOMATION_CUTOVER).")
     mode, chosen = body.get("mode"), body.get("sites")
     if mode not in MODES or not isinstance(chosen, dict) or not chosen:
         raise ValueError("Choose a direction and at least one branch.")
     ready = {
         b["site"]: b["digest"]
-        for b in result["branches"]
-        if b["ready"] and b["plans"][mode]
+        for b in saved.values()
+        if b["ready"] and not b.get("recheck") and b["plans"][mode]
     }
     if any(ready.get(site) != digest for site, digest in chosen.items()):
         raise ValueError("A chosen branch is not ready or its plan has changed.")
@@ -516,7 +530,7 @@ def approve(check, body, now):
         f"{mode.upper()} {len(chosen)}"
     ):
         raise ValueError("Review the plan and type the confirmation exactly.")
-    checked = {b["site"]: b for b in result["branches"] if b["site"] in chosen}
+    checked = {site: saved[site] for site in chosen}
     return {
         "mode": mode,
         "sites": chosen,
@@ -530,6 +544,7 @@ def approve(check, body, now):
             for site, b in checked.items()
         },
         "busy": {site: b["busy"] for site, b in checked.items()},
+        "names": {site: b["name"] for site, b in checked.items()},
     }
 
 
@@ -583,8 +598,15 @@ def remember(branch, mode, memory, now):
     memory["opened"] = opened
 
 
-def execute_site(site, devices, request, options, listed, known, memory, save):
+def execute_site(site, devices, request, options, listed, known, memory, job):
     """The branch with its steps. Every device is read again before the first change."""
+    if job.stopping():
+        return {
+            **assess(site, [], listed, {}, {}),
+            "blocked": [],
+            "steps": [],
+            "outcome": "Not changed. Stopped on request",
+        }
     mode, connections = request["mode"], {}
     busy = {int(vlan): count for vlan, count in request["busy"].get(site, {}).items()}
     branch = {}
@@ -611,7 +633,18 @@ def execute_site(site, devices, request, options, listed, known, memory, save):
             if not groups or groups[-1][0]["ip"] != step["ip"]:
                 groups.append([])
             groups[-1].append(step)
-        for group in groups:
+        job.mark(site, "The last change was interrupted. Check this branch again")
+        for number, group in enumerate(groups):
+            if job.stopping():
+                if number:
+                    where = groups[number - 1][0]["device"]
+                    branch["outcome"] = (
+                        f"Stopped on request after {where}. Check the branch now"
+                    )
+                else:
+                    job.mark(site, "")
+                    branch["outcome"] = "Not changed. Stopped on request"
+                return branch
             connection = connections[group[0]["ip"]]
             session = audit.Session(connection, ALLOWED)
             for step in group:
@@ -639,17 +672,78 @@ def execute_site(site, devices, request, options, listed, known, memory, save):
         branch["outcome"] = "Completed" + (
             " and saved" if mode == "rollout" else ", not saved to startup-config"
         )
+        remember(branch, mode, memory, time.time())
+        try:
+            # The new position is saved, so the way back needs no separate check.
+            states = [
+                read_device(d, options, listed, known, connections[d["ip"]])
+                for d in devices
+                if d["ip"] in connections
+            ]
+            job.keep(assess(site, states, listed, busy, memory))
+        except Exception:
+            job.mark(site, "Check this branch again after its last change")
         return branch
     finally:
         # Saved per branch, so one that stops halfway can still be undone.
         if branch.get("steps"):
             remember(branch, mode, memory, time.time())
-            save()
+            job.save()
         for connection in connections.values():
             try:
                 connection.disconnect()
             except Exception:
                 pass
+
+
+class Job:
+    """Files that outlive a run, and the request to stop one."""
+
+    def __init__(self, out, sites):
+        self.stop = out / "stop"
+        self.memories_file = out.parent / "branches.json"
+        self.checked_file = out.parent / CHECKED
+        self.checked = load(self.checked_file)
+        self.lock = threading.Lock()
+        saved = load(self.memories_file)
+        # Every key exists up front: branches run side by side while one is saved.
+        blank = {"peak": {}, "opened": {}, "trunk": []}
+        self.memories = {**saved}
+        for site in sites:
+            self.memories[site] = {
+                **json.loads(json.dumps(blank)),
+                **saved.get(site, {}),
+            }
+
+    def stopping(self):
+        return self.stop.exists()
+
+    def save(self):
+        with self.lock:
+            store(self.memories_file, self.memories)
+
+    def mark(self, site, reason):
+        """A branch with a reason needs a new check before the next change."""
+        with self.lock:
+            if site in self.checked:
+                self.checked[site]["recheck"] = reason
+                store(self.checked_file, self.checked)
+
+    def keep(self, branch):
+        """Save a check. One that could not read the router keeps the older one."""
+        with self.lock:
+            old = self.checked.get(branch["site"], {})
+            router = [d for d in branch["devices"] if d["role"] == "router"]
+            readable = any(d["access"] == "OK" for d in router)
+            if old.get("ready") and not readable:
+                return
+            self.checked[branch["site"]] = {
+                "name": old.get("name", ""),
+                **branch,
+                "checked": time.time(),
+                "recheck": "",
+            }
+            store(self.checked_file, self.checked)
 
 
 def run(config, out, result, map_devices, record, request=None):
@@ -660,30 +754,9 @@ def run(config, out, result, map_devices, record, request=None):
     grouped = sites(devices)
     result["mode"] = request["mode"] if request else "check"
     saved = out.parent / "trunks.json"
-    try:
-        known = json.loads(saved.read_text(encoding="utf8"))
-    except (OSError, ValueError):
-        known = {}
-    memories_file = out.parent / "branches.json"
-    try:
-        memories = json.loads(memories_file.read_text(encoding="utf8"))
-    except (OSError, ValueError):
-        memories = {}
-    for site in grouped:
-        # Every key exists up front: branches run side by side while one is saved.
-        memories[site] = {
-            "peak": {},
-            "opened": {},
-            "trunk": [],
-            **memories.get(site, {}),
-        }
-    lock = threading.Lock()
-
-    def save():
-        with lock:
-            temporary = memories_file.with_suffix(".tmp")
-            temporary.write_text(json.dumps(memories), encoding="utf8")
-            temporary.replace(memories_file)
+    known = load(saved)
+    job = Job(out, grouped)
+    memories = job.memories
 
     if request:
         chosen = []
@@ -709,7 +782,7 @@ def run(config, out, result, map_devices, record, request=None):
                 listed,
                 known,
                 memories.get(c["site"], {}),
-                save,
+                job,
             ),
         ):
             if branch is None:
@@ -773,14 +846,25 @@ def run(config, out, result, map_devices, record, request=None):
             branches.append(
                 assess(site, states[site], listed | read, busy, memories[site])
             )
-        save()
+        job.save()
         result["metrics"] = {
             "branches ready": sum(b["ready"] for b in branches),
             "on SD-WAN": sum(b["position"] == "SD-WAN" for b in branches),
             "on router": sum(b["position"] == "Router" for b in branches),
             "switches found": found_switches,
         }
+    labels = {d["site"]: d.get("label", "") for d in devices}
+    for branch in branches:
+        # The address identifies a branch; its router supplies a readable name.
+        router = next((d for d in branch["devices"] if d["role"] == "router"), {})
+        name = router.get("hostname", "")
+        branch["name"] = labels.get(branch["site"]) or (
+            directory.site_name(name) if name not in ("", branch["site"]) else ""
+        )
     result["branches"] = branches
+    if not request:
+        for branch in branches:
+            job.keep(branch)
     if request:
         result["requestedBy"] = request["by"]
     saved.write_text(json.dumps(known), encoding="utf8")
@@ -792,7 +876,7 @@ def run(config, out, result, map_devices, record, request=None):
         ["Site", "Position at check", "Ready", "Outcome", "Blocked by", "Notes"],
         [
             [
-                b["site"],
+                b["name"] or b["site"],
                 b["position"],
                 "Yes" if b["ready"] else "No",
                 b.get("outcome", "Checked, nothing changed"),
@@ -808,7 +892,7 @@ def run(config, out, result, map_devices, record, request=None):
         ["Site", "Device", "IP", "Interface", "Use", "State", "Description"],
         [
             [
-                b["site"],
+                b["name"] or b["site"],
                 i["device"],
                 i["ip"],
                 i["name"],
@@ -827,7 +911,7 @@ def run(config, out, result, map_devices, record, request=None):
         + ["Status", "Device clock"],
         [
             [
-                b["site"],
+                b["name"] or b["site"],
                 mode,
                 order,
                 s["device"],

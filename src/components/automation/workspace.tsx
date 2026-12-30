@@ -3,12 +3,20 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { IconPlayerPlay, IconSettings, IconClock } from '@tabler/icons-react'
+import {
+  IconPlayerPlay,
+  IconPlayerStop,
+  IconSettings,
+  IconClock,
+  IconKey,
+} from '@tabler/icons-react'
 import { Button } from '@/components/ui/button'
 import { RunHistory } from './run-history'
 import { request, panel, timestamp, warning, type State, type Detail } from './model'
-import { Cutover } from './cutover'
+import { Cutover, CutoverResult } from './cutover'
 import { Setup } from './setup'
+import { Accounts } from './access'
+import { Targets } from './targets'
 import { Viewer } from './viewer'
 
 function Summary({ run }: { run: Detail }) {
@@ -18,9 +26,21 @@ function Summary({ run }: { run: Detail }) {
   const total = success + failed
   if (!total)
     return (
-      <p role="status" className={run.error ? warning : panel + ' p-6 text-sm'}>
-        {run.error || 'Waiting for the worker to finish. You can leave this page.'}
-      </p>
+      <div role="status" className={run.error ? warning : panel + ' space-y-3 p-6 text-sm'}>
+        <p>{run.error || 'Waiting for the worker to finish. You can leave this page.'}</p>
+        {!run.error && !!run.progress?.total && (
+          <>
+            <progress
+              className="h-1.5 w-full accent-primary"
+              value={run.progress.done}
+              max={run.progress.total}
+            />
+            <p className="text-xs text-muted-foreground tabular-nums">
+              {run.progress.done} of {run.progress.total} finished
+            </p>
+          </>
+        )}
+      </div>
     )
   return (
     <section className={panel + ' divide-y'}>
@@ -95,6 +115,30 @@ function Summary({ run }: { run: Detail }) {
   )
 }
 
+function Stop({ send, cutover }: { send: (body: unknown) => Promise<void>; cutover: boolean }) {
+  const [asked, ask] = useState(false)
+  const [error, fail] = useState('')
+  const force = cutover && asked
+  return (
+    <span className="flex items-center gap-2 text-xs text-muted-foreground">
+      {error || (force && 'Finishing the current device. Force stop can leave it half changed.')}
+      <Button
+        size="sm"
+        variant={force ? 'destructive' : 'outline'}
+        disabled={asked && !cutover}
+        onClick={() => {
+          ask(true)
+          fail('')
+          send({ action: 'stop', force }).catch((e) => fail(e.message))
+        }}
+      >
+        <IconPlayerStop />
+        {force ? 'Force stop' : asked ? 'Stopping…' : 'Stop'}
+      </Button>
+    </span>
+  )
+}
+
 const platforms = { 'health-aci': 'ACI', 'health-legacy': 'Legacy' }
 
 export function HealthCheck() {
@@ -118,6 +162,7 @@ export function Workspace({
   const [error, fail] = useState('')
   const [pending, wait] = useState(false)
   const [editing, edit] = useState(false)
+  const [signing, sign] = useState(false)
   const [id, choose] = useState('')
   const [month, setMonth] = useState('latest')
   const [revision, reload] = useState(0)
@@ -149,7 +194,8 @@ export function Workspace({
       clearTimeout(timer)
     }
   }, [base, id, revision, month, autoSelect, router])
-  const setup = editing || !data?.configured
+  const typed = !!data?.settings.targets
+  const setup = editing || (!data?.configured && !typed)
   async function submit(body: unknown) {
     wait(true)
     try {
@@ -174,6 +220,7 @@ export function Workspace({
     }
   }
   const run = data?.selected
+  const changing = !!run?.request && run.request.mode !== 'check'
   const other = feature === 'health-aci' ? 'health-legacy' : 'health-aci'
   const hasHealthDevices = Object.values(data?.healthCounts ?? {}).some(Boolean)
   return (
@@ -185,7 +232,14 @@ export function Workspace({
           </p>
           <h1 className="font-serif text-2xl font-semibold tracking-tight">{title}</h1>
         </div>
-        {data && !setup && (
+        {typed && !signing && (
+          <Button size="sm" variant="outline" onClick={() => sign(true)}>
+            <IconKey />
+            Accounts
+          </Button>
+        )}
+        {data?.busy && <Stop key={data.history[0]?.id} send={submit} cutover={changing} />}
+        {data && !setup && !signing && (
           <>
             <Button
               size="sm"
@@ -205,23 +259,23 @@ export function Workspace({
                 <IconPlayerPlay /> Run both
               </Button>
             )}
-            <Button
-              size="sm"
-              variant={data.healthCounts?.[other] ? 'outline' : 'default'}
-              disabled={pending || data.busy}
-              onClick={() => submit({ action: 'run' }).catch((e) => fail(e.message))}
-            >
-              <IconPlayerPlay />
-              {data.busy
-                ? 'Job active'
-                : !feature.startsWith('health-')
-                  ? feature === 'cutover'
-                    ? 'Run check'
-                    : 'Run now'
-                  : feature === 'health-aci'
-                    ? 'Run ACI'
-                    : 'Run Legacy'}
-            </Button>
+            {!typed && (
+              <Button
+                size="sm"
+                variant={data.healthCounts?.[other] ? 'outline' : 'default'}
+                disabled={pending || data.busy}
+                onClick={() => submit({ action: 'run' }).catch((e) => fail(e.message))}
+              >
+                <IconPlayerPlay />
+                {data.busy
+                  ? 'Job active'
+                  : !feature.startsWith('health-')
+                    ? 'Run now'
+                    : feature === 'health-aci'
+                      ? 'Run ACI'
+                      : 'Run Legacy'}
+              </Button>
+            )}
           </>
         )}
       </header>
@@ -255,7 +309,14 @@ export function Workspace({
       )}
       {!data && !error && <p role="status">Loading automation settings…</p>}
       {data &&
-        (setup ? (
+        (signing ? (
+          <Accounts
+            close={() => {
+              sign(false)
+              refresh()
+            }}
+          />
+        ) : setup ? (
           <>
             <p className="text-sm text-muted-foreground">
               {data.configured
@@ -272,14 +333,43 @@ export function Workspace({
           </>
         ) : (
           <>
+            {typed && !data.accounts && (
+              <p className={warning}>
+                Add a sign-in account before the first run.{' '}
+                <Button variant="link" size="sm" onClick={() => sign(true)}>
+                  Add accounts
+                </Button>
+              </p>
+            )}
+            {typed && (
+              <Targets
+                feature={feature}
+                data={data}
+                pending={pending}
+                run={submit}
+                openAccounts={() => sign(true)}
+              />
+            )}
+            {!!data.saved?.length && (
+              <Cutover
+                branches={data.saved}
+                enabled={!!data.execution}
+                busy={pending || data.busy}
+                zone={data.zone}
+                act={submit}
+              />
+            )}
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
               <IconClock size={16} />
               {data.due
                 ? `Next run · ${timestamp(data.due, data.zone)} · ${data.zone}`
                 : 'Manual only'}
-              <span className="ml-auto">
-                {Object.values(data.settings.counts).reduce((sum, n) => sum + n, 0)} inventory rows
-              </span>
+              {!typed && (
+                <span className="ml-auto">
+                  {Object.values(data.settings.counts).reduce((sum, n) => sum + n, 0)} inventory
+                  rows
+                </span>
+              )}
             </div>
             {!data.settings.ready && (feature === 'backup' || feature.startsWith('health-')) && (
               <p className={warning}>
@@ -305,16 +395,7 @@ export function Workspace({
             {run ? (
               <>
                 <Summary run={run} />
-                {!!run.branches?.length && (
-                  <Cutover
-                    key={'cutover-' + run.id}
-                    run={run}
-                    latest={month === 'latest' && run.id === data.history[0]?.id}
-                    enabled={!!data.execution}
-                    busy={pending || data.busy}
-                    execute={submit}
-                  />
-                )}
+                {run.mode && run.mode !== 'check' && <CutoverResult run={run} zone={data.zone} />}
                 {feature.startsWith('health-') && (
                   <p className="text-xs text-muted-foreground">
                     Successful counts refer to data collection. Review the health metrics and
@@ -329,8 +410,8 @@ export function Workspace({
                 <p className="mt-2 text-sm text-muted-foreground">
                   {data.healthCounts
                     ? 'Start a health check to see results for this platform.'
-                    : feature === 'cutover'
-                      ? 'Choose Run check to read each branch. A check never changes a device.'
+                    : typed
+                      ? 'Enter the devices above and start. Results will appear here.'
                       : 'Choose Run now to collect data. Results will appear here.'}
                 </p>
               </div>

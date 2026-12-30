@@ -179,8 +179,9 @@ def run(config, out, result, map_devices, record):
     summary, issues, states = [], [], Counter()
     with tempfile.TemporaryDirectory() as folder:
         # One after the other: AireOS slows down with a web and a CLI session at once.
-        pages = wlc_web.screenshots(devices, workers, folder)
+        # The command line comes first because it finds the account that works.
         readings = map_devices(devices, workers, read_controller)
+        pages = wlc_web.screenshots(devices, workers, folder)
         for number, ((device, outcome), page) in enumerate(zip(readings, pages), 1):
             access, found = outcome or ("Session interrupted", {})
             name, shots, error = device["hostname"], page["shots"], page["error"]

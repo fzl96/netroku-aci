@@ -19,7 +19,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends iputils-ping libatomic1 \
     && playwright install --with-deps --only-shell chromium \
     && rm -rf /var/lib/apt/lists/*
-COPY service.py settings.py collectors.py options.py audit.py branches.py cutover.py advisories.py advisory_rules.py wlc.py wlc_web.py branch.py commands.txt branch_commands.txt ./
+COPY service.py settings.py access.py dnac.py collectors.py options.py audit.py branches.py cutover.py advisories.py advisory_feed.py advisory_feed.json.gz advisory_rules.py advisory_upgrades.py wlc.py wlc_web.py branch.py commands.txt branch_commands.txt ./
 COPY netroku_cli ./netroku_cli
 COPY ntc_templates ./ntc_templates
 COPY pm ./pm

@@ -45,6 +45,16 @@ export type AuditAction =
   | 'inventory.relink'
   | 'inventory.reconcile'
   | 'compliance.policy.update'
+  | 'warehouse.connect'
+  | 'warehouse.disconnect'
+  | 'warehouse.add'
+  | 'warehouse.out'
+  | 'warehouse.move'
+  | 'warehouse.edit'
+  | 'warehouse.return'
+  | 'warehouse.undo'
+  | 'warehouse.addloc'
+  | 'warehouse.delloc'
 
 export type AuditStatus = 'success' | 'partial' | 'failure'
 

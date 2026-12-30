@@ -43,6 +43,16 @@ export const HISTORY_ACTION_LABELS: Record<AuditAction, string> = {
   'inventory.relink': 'Inventory source relinked',
   'inventory.reconcile': 'Inventory discovery applied',
   'compliance.policy.update': 'Compliance parameters updated',
+  'warehouse.connect': 'Stock source connected',
+  'warehouse.disconnect': 'Stock source disconnected',
+  'warehouse.add': 'Stock added',
+  'warehouse.out': 'Stock taken out',
+  'warehouse.move': 'Stock moved',
+  'warehouse.edit': 'Stock unit edited',
+  'warehouse.return': 'Stock returned',
+  'warehouse.undo': 'Stock change undone',
+  'warehouse.addloc': 'Stock location added',
+  'warehouse.delloc': 'Stock location removed',
 }
 
 export const HISTORY_ACTIONS = Object.keys(HISTORY_ACTION_LABELS) as AuditAction[]

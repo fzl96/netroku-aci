@@ -1,11 +1,19 @@
-"""Security Advisories tests. Devices and the Cisco API are simulated."""
+"""Security Advisories tests. Devices and Cisco's list are simulated."""
+
+import gzip
+import json
+import re
+import sys
+from pathlib import Path
 
 import pytest
 import requests
 from openpyxl import load_workbook
 
 import advisories
+import advisory_feed as feed
 import advisory_rules as rules
+import advisory_upgrades as upgrades
 import audit
 import collectors
 
@@ -56,22 +64,34 @@ class Response:
 
     def raise_for_status(self):
         if self.status_code >= 400:
-            raise requests.HTTPError("secret in message", response=self)
+            raise requests.HTTPError("failed", response=self)
 
     def json(self):
         return self.body
 
 
-def advisory(identifier, severity):
-    return {
-        "advisoryId": identifier,
-        "advisoryTitle": "Example",
-        "sir": severity,
-        "cves": ["CVE-2026-0001", "NA"],
-        "firstFixed": ["17.9.5"],
-        "publicationUrl": "https://sec.cloudapps.cisco.com/example",
-        "lastUpdated": "2026-01-05T16:00:00",
+def advisory(identifier, severity, title="Example", version="17.9.4a", day=5):
+    """A row of Cisco's public list and the CSAF file behind it."""
+    row = {
+        "identifier": identifier,
+        "title": title,
+        "severity": severity,
+        "cve": "CVE-2026-0001,CVE-2026-0002",
+        "firstPublished": "2026-01-02T16:00:00.000+0000",
+        "lastPublished": f"2026-01-{day:02}T16:00:00.000+0000",
     }
+    product = {"name": version, "product_id": "P1"}
+    release = {"category": "product_version", "name": version, "product": product}
+    family = {
+        "category": "product_family",
+        "name": "Cisco IOS XE Software",
+        "branches": [release],
+    }
+    csaf = {
+        "product_tree": {"branches": [{"category": "vendor", "branches": [family]}]},
+        "vulnerabilities": [{"product_status": {"known_affected": ["P1"]}}],
+    }
+    return row, csaf
 
 
 @pytest.fixture
@@ -81,21 +101,36 @@ def run(tmp_path, monkeypatch):
             raise audit.NetmikoTimeoutException("password in message")
         return Device()
 
+    bundled = tmp_path / "bundled.gz"
+    # Neighboring releases share three advisories, so a gap between them stands out.
+    shared = {
+        f"cisco-sa-old-{n}": {
+            **{"title": "Old", "severity": "Low", "cves": "", "first": "", "last": ""},
+            "versions": {"iosxe": ["17.8.1", "17.8.9"]},
+        }
+        for n in range(3)
+    }
+    index = {"updated": "2026-01-01", "advisories": shared}
+    bundled.write_bytes(gzip.compress(json.dumps(index).encode()))
+    monkeypatch.setattr(feed, "BUNDLED", bundled)
     monkeypatch.setattr(audit, "ConnectHandler", connect)
-    monkeypatch.setattr(advisories, "PAUSE_SECONDS", 0)
+    monkeypatch.setattr(feed, "PAUSE_SECONDS", 0)
+    monkeypatch.setattr(feed.time, "sleep", lambda _: None)
     calls = []
 
-    def go(name, answer, token=200, options=None):
-        def get(self, url, params, timeout):
-            calls.append((url, params))
-            return answer
+    def go(name, published, status=200):
+        def get(self, url, timeout):
+            calls.append(url)
+            if "?" in url:
+                offset = int(re.search(r"offset=(\d+)", url)[1])
+                rows = [row for row, _ in published]
+                rows.sort(key=lambda r: r["lastPublished"], reverse=True)
+                return Response(status, rows[offset : offset + feed.PAGE])
+            files = {row["identifier"]: csaf for row, csaf in published}
+            found = files[url.rsplit("/", 1)[1].removesuffix(".json")]
+            return Response(200 if found else 404, found)
 
         monkeypatch.setattr(requests.Session, "get", get)
-        monkeypatch.setattr(
-            requests.Session,
-            "post",
-            lambda *a, **k: Response(token, {"access_token": "token"}),
-        )
         device = dict(device_type="cisco_xe", username="u", password="example-secret")
         config = {
             "devices": {
@@ -105,9 +140,7 @@ def run(tmp_path, monkeypatch):
                 ]
             },
             "workers": {"Devices": 2},
-            "options": (
-                {"client": ["id"], "secret": ["value"]} if options is None else options
-            ),
+            "options": {},
             "webex": "off",
         }
         result = collectors.execute("security-advisories", config, tmp_path / name)
@@ -123,17 +156,26 @@ def table(book, sheet):
 
 
 def test_advisories_and_new_ones(run):
-    first = Response(200, {"advisories": [advisory("cisco-sa-one", "High")]})
-    result, book, calls = run("1", first)
+    one = advisory("cisco-sa-one", "High")
+    result, book, calls = run("1", [one])
     assert result["status"] == "partial" and result["warnings"] == []
-    assert calls[0][1]["version"] == "17.9.4a" and "192.0.2" not in str(calls)
+    # Nothing about a device leaves the worker.
+    assert "17.9" not in str(calls) and "192.0.2" not in str(calls)
     assert result["metrics"]["new advisories"] == 0
-    both = [advisory("cisco-sa-one", "High"), advisory("cisco-sa-two", "Critical")]
-    result, book, _ = run("2", Response(200, {"advisories": both}))
+    assert [d["Status"] for d in table(book, "Devices")] == ["Attention", "No data"]
+    calls.clear()
+    result, book, _ = run("2", [one, advisory("cisco-sa-two", "Critical", day=6)])
+    # Only the new advisory is read.
+    assert len(calls) == 2 and "cisco-sa-two" in calls[1]
     newest = table(book, "Advisories")[0]
     assert (newest["Severity"], newest["New"]) == ("Critical", "New")
-    assert newest["Advisory"] == "cisco-sa-two" and newest["CVEs"] == "CVE-2026-0001"
+    assert newest["CVEs"] == "CVE-2026-0001, CVE-2026-0002"
     assert result["metrics"]["new advisories"] == 1
+    # Cisco can withdraw a release from an advisory later.
+    result, book, _ = run(
+        "3", [advisory("cisco-sa-two", "Critical", version="17.1.1", day=7)]
+    )
+    assert [r["Advisory"] for r in table(book, "Advisories")] == ["cisco-sa-one"]
 
 
 def test_configuration_decides_the_result(run, monkeypatch, tmp_path):
@@ -141,13 +183,13 @@ def test_configuration_decides_the_result(run, monkeypatch, tmp_path):
         advisory("cisco-sa-webui-dos-qdc7qx3", "Critical"),
         advisory("cisco-sa-snmp-x4LPhte", "High"),
         advisory("cisco-sa-not-known-yet", "High"),
-        {
-            **advisory("cisco-sa-wlc", "High"),
-            "advisoryTitle": "Cisco IOS XE Wireless Controller Software Vulnerability",
-        },
+        advisory(
+            "cisco-sa-wlc",
+            "High",
+            "Cisco IOS XE Wireless Controller Software Vulnerability",
+        ),
     ]
-    answer = Response(200, {"advisories": items})
-    result, book, _ = run("1", answer)
+    result, book, _ = run("1", items)
     verdicts = {r["Advisory"][9:]: r["Result"] for r in table(book, "Findings")}
     assert verdicts == {
         "webui-dos-qdc7qx3": rules.CLEAR,
@@ -158,37 +200,80 @@ def test_configuration_decides_the_result(run, monkeypatch, tmp_path):
     device = table(book, "Devices")[0]
     assert [device[v] for v in advisories.VERDICTS] == [1, 1, 2]
     assert (device["Critical"], device["High"]) == (0, 1)
-    assert device["Fixed from"] == "17.9.5"
+    assert device["Status"] == "Upgrade" and device["Recommended"] == "17.15.6"
     assert result["metrics"]["configurations compared"] == 1
     saved = [p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()]
     assert not any(b"example-community" in data for data in saved)
 
     # A cut-off configuration proves nothing, so every advisory of the version counts.
     monkeypatch.setattr(Device, "config", CONFIG.replace("end\n", ""))
-    result, book, _ = run("2", answer)
+    result, book, _ = run("2", items)
     device = table(book, "Devices")[0]
     assert device["Configuration"] == "Not compared" and device["High"] == 3
     assert {r["Result"] for r in table(book, "Findings")} == {advisories.NOT_COMPARED}
 
 
-def test_nearest_fixed_release():
-    fix = advisories.fix_for
-    assert fix("17.9.4a", ["17.12.1", "17.9.5", "17.9.10"]) == "17.9.5"
-    assert fix("17.9.4a", ["17.6.8", "17.15.1", "17.12.4"]) == "17.12.4"
-    assert fix("15.2(7)E3", ["15.2(8)E1", "15.2(7)E12"]) == "15.2(7)E12"
-    assert fix("17.9.4a", ["17.6.8"]) == fix("17.9.4a", None) == ""
+def test_missing_data_is_not_reported_as_safe(run, monkeypatch):
+    def device(book):
+        return table(book, "Devices")[0]
+
+    _, book, _ = run("1", [])
+    assert device(book)["Lookup"] == "None listed by Cisco"
+    assert device(book)["Status"] == "OK"
+    result, book, _ = run("2", [], status=500)
+    assert "list of 2026-01-01" in result["warnings"][0]
+    assert device(book)["Status"] == "OK"  # The saved list still covers this release.
+    monkeypatch.setattr(sys.modules[__name__], "XE", XE.replace("17.09.04a", "17.8.4"))
+    _, book, _ = run("3", [])
+    assert device(book)["Status"] == "Attention"
+    assert "unknown" in device(book)["Lookup"]
+    # A file that cannot be read is asked for again next time.
+    row, csaf = advisory("cisco-sa-late", "High", version="17.8.4")
+    result, _, _ = run("4", [(row, None)])
+    assert "cisco-sa-late" in result["warnings"][0]
+    result, book, _ = run("5", [(row, csaf)])
+    assert result["warnings"] == [] and device(book)["Lookup"] == "Advisories listed"
 
 
-def test_missing_data_is_not_reported_as_safe(run):
-    def state(book):
-        return table(book, "Devices")[0]["Lookup"]
+def test_bundled_index_and_version_names():
+    index = feed.load(Path("missing"))
+    known = feed.by_version(index)
+    assert len(index["advisories"]) > 700
+    assert "cisco-sa-snmp-x4LPhte" in known["iosxe", "17.9.4a"]
+    assert not feed.unlisted("iosxe", "17.9.4a", known)
+    assert feed.unlisted("ios", "12.2(99)SE1", known)
+    assert not feed.unlisted("ios", "15.2(7)E99", known)
+    assert feed.normal("03.16.04b.S") == "3.16.4bs"
+    assert feed.normal("15.2(7)E3") == "15.2(7)e3"
 
-    result, book, _ = run("1", Response(404, {}))
-    assert state(book) == "None listed by Cisco"
-    result, book, _ = run("2", Response(500, {}))
-    assert state(book) == "Not checked" and "did not answer" in result["warnings"][0]
-    result, book, _ = run("3", Response(200, {}), token=401)
-    assert state(book) == "Not checked" and "rejected" in result["warnings"][0]
-    result, book, _ = run("4", Response(200, {}), options={})
-    assert state(book) == "Not checked" and "Settings" in result["warnings"][0]
-    assert result["metrics"]["versions checked"] == 0
+
+def test_nxos_counts_on_nexus_only():
+    host = {"name": "Cisco MDS 9000 Series", "product_id": "H"}
+    system = {"name": "9.3(8)", "product_id": "S"}
+    family = {"category": "product_family", "name": "Cisco NX-OS Software"}
+    branches = [
+        {**family, "branches": [{"name": "9.3(8)", "product": system}]},
+        {"category": "product_name", "name": host["name"], "product": host},
+    ]
+    link = {
+        "product_reference": "S",
+        "relates_to_product_reference": "H",
+        "full_product_name": {"product_id": "S:H"},
+    }
+    tree = {"branches": branches, "relationships": [link]}
+    status = {"product_status": {"known_affected": ["S:H"]}}
+    document = {"product_tree": tree, "vulnerabilities": [status]}
+    assert feed.affected(document) == {}
+    host["name"] = "Cisco Nexus 9000 Series Switches"
+    assert feed.affected(document) == {"nxos": ["9.3(8)"]}
+
+
+def test_recommended_releases():
+    target, path, note, source = upgrades.recommend("C1111-8P", "17.3.4a")
+    assert (target, path) == ("17.15.6", "17.9.x") and "ROMMON" in note
+    assert source.startswith("https://www.cisco.com/")
+    assert upgrades.recommend("C1111-8P", "17.9.4a")[1] == ""
+    assert upgrades.recommend("C9300-48T", "17.18.4")[2].startswith("Already")
+    assert upgrades.recommend("WS-C2960X-24PS-L", "15.2(7)E3")[0] == "15.2(7)E13"
+    assert upgrades.recommend("WS-C2960-24TT-L", "12.2(55)SE5")[0] == ""
+    assert upgrades.recommend("Unknown", "1.1") == ("", "", "", "")

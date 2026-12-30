@@ -5,7 +5,6 @@ from openpyxl import load_workbook
 import audit
 import branches
 import collectors
-import settings
 
 ROUTER_INVENTORY = """NAME: "Chassis", DESCR: "Cisco C1111-8P Chassis"
 PID: C1111-8P          , VID: V01  , SN: SERIAL00001
@@ -68,19 +67,16 @@ def collect(monkeypatch, folder, network):
         return used[-1]
 
     monkeypatch.setattr(audit, "ConnectHandler", connect)
-    line = "{};{};{};cisco_xe;user;example-secret"
+
+    def listed(site, hostname, ip):
+        login = {"username": "user", "password": "example-secret"}
+        device = {"site": site, "hostname": hostname, "ip": ip}
+        return [{**device, **login, "device_type": "cisco_xe"}]
+
     config = {
         "devices": {
-            "Routers": settings.inventory(
-                "branch-discovery",
-                "Routers",
-                line.format("East", "RT-EAST", "192.0.2.65"),
-            ),
-            "Head office": settings.inventory(
-                "branch-discovery",
-                "Head office",
-                line.format("HQ", "CORE", "198.51.100.1"),
-            ),
+            "Routers": listed("East", "RT-EAST", "192.0.2.65"),
+            "Head office": listed("HQ", "CORE", "198.51.100.1"),
         },
         "workers": {"Routers": 2, "Head office": 2},
         "options": {"hosts": list(range(65, 81))},

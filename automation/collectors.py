@@ -1,5 +1,7 @@
 """Netroku adapters. Inputs stay in memory, outputs are scoped to a single run."""
 
+import json
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -23,13 +25,42 @@ from settings import webex
 HERE = Path(__file__).parent
 
 
+class Progress:
+    """Counts finished devices for the page while a job runs."""
+
+    def __init__(self, path):
+        self.path, self.done, self.total = path, 0, 0
+        self.lock = threading.Lock()
+
+    def add(self, done=0, total=0):
+        with self.lock:
+            self.done += done
+            self.total += total
+            text = json.dumps({"done": self.done, "total": self.total})
+            try:
+                temporary = self.path.with_suffix(".tmp")
+                temporary.write_text(text, encoding="utf8")
+                temporary.replace(self.path)
+            except OSError:
+                pass  # Progress is a courtesy and must not fail a job.
+
+
+progress = None
+
+
 def map_devices(devices, workers, collect):
+    if progress:
+        progress.add(total=len(devices))
+
     def attempt(device):
         try:
             return collect(device)
         except Exception:
             # Network exceptions can include request bodies or credentials.
             return None
+        finally:
+            if progress:
+                progress.add(done=1)
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         return list(zip(devices, pool.map(attempt, devices)))
@@ -250,8 +281,12 @@ def notify(feature, config, out, result):
 
 
 def execute(feature, config, out, previous=None, request=None):
+    global progress
     out.mkdir(parents=True, exist_ok=False)
+    progress = Progress(out / "progress.json")
     result = {"groups": {}, "metrics": {}, "failures": []}
+    if config.get("discover"):
+        config = {**config, "devices": branches.with_switches(config, map_devices)}
     if feature == "backup":
         backups(config, out, result)
     elif feature in ("health-legacy", "health-aci"):

@@ -49,7 +49,7 @@ OPTIONS = options.update(
     "cutover",
     {"vlans": "30,32", "p2p": "40", "protected": "33", "ouis": "00:00:5e"},
     {},
-)
+) | {"hosts": []}
 
 
 class Device:
@@ -122,15 +122,17 @@ def lab(tmp_path, monkeypatch):
     monkeypatch.setattr(cutover, "LINK_SECONDS", 0)
     monkeypatch.setattr(cutover.time, "sleep", lambda _: None)
     monkeypatch.setenv("AUTOMATION_CUTOVER", "enabled")
-    line = "East;{};{};192.0.2.{};cisco_xe;user;example-secret\n"
+    login = {"username": "user", "password": "example-secret"}
     config = {
         "devices": {
-            "Devices": settings.inventory(
-                "cutover",
-                "Devices",
-                line.format("Router", "RT-EAST", 65)
-                + line.format("switch", "SW-EAST-1", 66),
-            )
+            "Devices": [
+                {"site": "East", "role": role, "hostname": name, "ip": ip}
+                | {"device_type": "cisco_xe", **login}
+                for role, name, ip in (
+                    ("router", "RT-EAST", "192.0.2.65"),
+                    ("switch", "SW-EAST-1", "192.0.2.66"),
+                )
+            ]
         },
         "workers": {"Devices": 2},
         "options": OPTIONS,
@@ -144,16 +146,13 @@ def lab(tmp_path, monkeypatch):
         if not mode:
             return check["branches"][0]
         body = {
-            "check": "1",
             "mode": mode,
             "sites": {"East": check["branches"][0]["digest"]},
             "reviewed": True,
             "confirmation": mode.upper() + " 1",
         }
-        row = dict(
-            id="1", status="success", finished=time.time(), result=json.dumps(check)
-        )
-        change = {**cutover.approve(row, body, time.time()), "by": "admin"}
+        saved = json.loads((tmp_path / cutover.CHECKED).read_text())
+        change = {**cutover.approve(saved, body), "by": "admin"}
         result = collectors.execute(
             "cutover", config, tmp_path / str(next(count)), None, change
         )
@@ -259,7 +258,7 @@ def test_unclear_branches_are_blocked(lab):
 
     two = good.replace("TRUNK ROUTER", "SDWAN SPARE")
     assert "More than one" in blocked(two)
-    assert "names a WAN" in blocked(good.replace("TRUNK SDWAN", "SDWAN INET"))
+    assert "names a WAN" in blocked(good.replace("TRUNK SDWAN", "GATEWAY INET"))
     handoff = good.replace(
         "TRUNK SDWAN\n", "TRUNK SDWAN\n switchport trunk allowed vlan 33,40\n"
     )
@@ -272,10 +271,21 @@ def test_unclear_branches_are_blocked(lab):
     assert "another Cisco device" in blocked(
         **{cutover.CDP: neighbor.format("192.0.2.65")}
     )
-    # A neighbor switch that cannot be read could hold another trunk.
-    assert "192.0.2.67): Unreachable" in blocked(
-        **{cutover.CDP: neighbor.format("192.0.2.67")}
-    )
+    # The handoff has its own port, so this can only be the trunk.
+    switch.replies = {}
+    switch.config = good.replace("TRUNK SDWAN", "TRUNK MPLS PALO")
+    branch = run()
+    assert branch["ready"] and "names a WAN circuit and the" in str(branch["notes"])
+    switch.config = switch.config.replace("access vlan 40", "access vlan 41")
+    assert not run()["ready"]
+    switch.config = good
+    # A switch that cannot be read is skipped, and the administrator sees it.
+    switch.replies = {
+        cutover.CDP: neighbor.format("192.0.2.67").replace("0/2,", "0/9,")
+    }
+    branch = run()
+    assert branch["ready"]
+    assert "192.0.2.67 was skipped: Unreachable" in branch["notes"]
     del devices["192.0.2.66"]
     assert "Unreachable" in " ".join(run()["blocked"])
 
@@ -312,9 +322,9 @@ def test_switches_are_found_from_the_router(lab):
     assert run("rollback")["outcome"].startswith("Completed")
     assert switch.changes() == [("interface GigabitEthernet1/0/2", "shutdown")]
     # The new switch cannot be read any more, so the reviewed plan no longer holds.
-    assert run()["ready"]
+    reviewed = run()
     del devices["192.0.2.67"]
-    assert not run()["ready"]
+    assert run()["digest"] != reviewed["digest"]
 
 
 PORT = """interface GigabitEthernet1/0/1
@@ -343,7 +353,7 @@ def test_ports_are_scanned_when_the_router_shows_nothing(lab, monkeypatch):
     listed = run.config["devices"]["Devices"]
     listed[:] = listed[:1]
     run.config["options"]["hosts"] = [66, 68]
-    monkeypatch.setattr(cutover, "port_open", lambda ip: ip.endswith(".66"))
+    monkeypatch.setattr(audit, "port_open", lambda ip: ip.endswith(".66"))
     branch = run()
     assert branch["ready"] and branch["devices"][1]["found"] == "scan"
 
@@ -409,23 +419,15 @@ def test_trunk_found_by_mac_is_remembered(lab):
 def test_approval_rules(lab, monkeypatch):
     _, run = lab
     branch = run()
-    now = time.time()
-    check = dict(
-        id="1",
-        status="success",
-        finished=now,
-        result=json.dumps({"mode": "check", "branches": [branch]}),
-    )
+    check = {"East": branch}
     body = {
-        "check": "1",
         "mode": "rollback",
         "sites": {"East": branch["digest"]},
         "reviewed": True,
         "confirmation": "ROLLBACK 1",
     }
-    assert cutover.approve(check, body, now)["mode"] == "rollback"
+    assert cutover.approve(check, body)["mode"] == "rollback"
     for wrong in (
-        {"check": "2"},
         {"mode": "rollout"},
         {"sites": {"East": "x"}},
         {"sites": {}},
@@ -433,12 +435,65 @@ def test_approval_rules(lab, monkeypatch):
         {"confirmation": "rollback 1"},
     ):
         with pytest.raises(ValueError):
-            cutover.approve(check, {**body, **wrong}, now)
+            cutover.approve(check, {**body, **wrong})
     with pytest.raises(ValueError):
-        cutover.approve(check, body, now + 3601)
-    monkeypatch.delenv("AUTOMATION_CUTOVER")
-    with pytest.raises(ValueError, match="execution is off"):
-        cutover.approve(check, body, now)
+        cutover.approve({"East": {**branch, "recheck": "Interrupted"}}, body)
+    monkeypatch.setenv("AUTOMATION_CUTOVER", "off")
+    with pytest.raises(ValueError, match="Changes are off"):
+        cutover.approve(check, body)
+
+
+def test_the_way_back_needs_no_new_check(lab, tmp_path):
+    devices, run = lab
+    router, switch = devices.values()
+    run("rollback")
+
+    def saved():
+        return json.loads((tmp_path / cutover.CHECKED).read_text())["East"]
+
+    def execute(mode, name):
+        body = {
+            "mode": mode,
+            "sites": {"East": saved()["digest"]},
+            "reviewed": True,
+            "confirmation": mode.upper() + " 1",
+        }
+        change = {**cutover.approve({"East": saved()}, body), "by": "admin"}
+        return collectors.execute("cutover", run.config, tmp_path / name, None, change)
+
+    assert saved()["position"] == "Router" and not saved()["recheck"]
+    outcome = execute("rollout", "back")["branches"][0]["outcome"]
+    assert outcome == "Completed and saved" and saved()["position"] == "SD-WAN"
+    # An interrupted change blocks the saved plan until the branch is checked again.
+    router.fail = True
+    execute("rollback", "broken")
+    with pytest.raises(ValueError):
+        execute("rollback", "again")
+    router.fail = False
+    run()
+    # A later check that cannot sign in does not replace a good one.
+    del devices["192.0.2.65"]
+    run()
+    assert saved()["ready"] and not saved()["recheck"]
+
+
+def test_stop_finishes_the_current_device(lab, tmp_path, monkeypatch):
+    devices, run = lab
+    router, switch = devices.values()
+    original = cutover.apply
+
+    def apply(*args):
+        error = original(*args)
+        folder = max(tmp_path.glob("[0-9]*"), key=lambda p: int(p.name))
+        (folder / "stop").touch()
+        return error
+
+    monkeypatch.setattr(cutover, "apply", apply)
+    branch = run("rollback")
+    assert branch["outcome"].startswith("Stopped on request after RT-EAST")
+    assert len(router.changes()) == 2 and switch.changes() == []
+    saved = json.loads((tmp_path / cutover.CHECKED).read_text())["East"]
+    assert "interrupted" in saved["recheck"]
 
 
 def test_worker_queues_and_expires_an_execution(lab, tmp_path, monkeypatch):
@@ -450,14 +505,16 @@ def test_worker_queues_and_expires_an_execution(lab, tmp_path, monkeypatch):
     client.environ_base["HTTP_AUTHORIZATION"] = "Bearer " + service.key("http").hex()
     client.environ_base["HTTP_X_ACTOR_NAME"] = "admin"
     url = "/work?feature=cutover"
-    line = "East;{};{};192.0.2.{};cisco_xe;user;example-secret\n"
+    monkeypatch.setattr(
+        audit, "port_open", lambda ip, port=22: ip.endswith((".65", ".66"))
+    )
+    account = {"username": "user", "password": "example-secret"}
+    accounts = {"action": "save", "accounts": {"Primary": account}, "hosts": "66-70"}
+    assert client.post("/work?feature=access", json=accounts).status_code == 200
     form = {
         "action": "save",
         "workers": {"Devices": 2},
-        "uploads": {
-            "Devices": line.format("router", "RT-EAST", 65)
-            + line.format("switch", "SW-EAST-1", 66)
-        },
+        "targets": {"Devices": "192.0.2.65"},
         "options": {"vlans": "30,32", "p2p": "40", "protected": "33"},
     }
     assert client.post(url, json={**form, "cadence": "daily"}).status_code == 400
@@ -469,11 +526,11 @@ def test_worker_queues_and_expires_an_execution(lab, tmp_path, monkeypatch):
     state = client.get(url).json
     branch = state["selected"]["branches"][0]
     assert state["execution"] and branch["ready"]
+    assert branch["name"] == "EAST"
     body = {
         "action": "execute",
-        "check": state["selected"]["id"],
         "mode": "rollback",
-        "sites": {"East": branch["digest"]},
+        "sites": {"192.0.2.65": branch["digest"]},
         "reviewed": True,
         "confirmation": "ROLLBACK 1",
     }
@@ -486,5 +543,21 @@ def test_worker_queues_and_expires_an_execution(lab, tmp_path, monkeypatch):
     devices, _ = lab
     assert not any(d.changes() for d in devices.values())
     assert "Not started" in client.get(url).json["selected"]["error"]
-    # A finished execution cannot reuse the older check.
-    assert client.post(url, json=body).status_code == 400
+    # Checking a saved branch again does not depend on the typed list.
+    saved = client.get(url).json["saved"]
+    assert [b["site"] for b in saved] == ["192.0.2.65"] and saved[0]["checked"]
+    again = {"action": "check-again", "sites": ["192.0.2.65"]}
+    assert client.post(url, json={**again, "sites": ["192.0.2.9"]}).status_code == 400
+    client.post(url, json={**form, "targets": {"Devices": "192.0.2.99"}})
+    assert client.post(url, json=again).status_code == 202
+    service.run_job(service.tick(time.time()))
+    selected = client.get(url).json["selected"]
+    assert selected["mode"] == "check" and selected["branches"][0]["ready"]
+    # A waiting job can be stopped, and a branch can leave the saved list.
+    assert client.post(url, json={"action": "stop"}).status_code == 400
+    assert client.post(url, json=body).status_code == 202
+    assert client.post(url, json={"action": "stop"}).status_code == 202
+    assert client.get(url).json["selected"]["status"] == "aborted"
+    assert client.post(url, json={**again, "action": "forget"}).status_code == 200
+    assert client.get(url).json["saved"] == []
+    assert service.tick(time.time()) is None

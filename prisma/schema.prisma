@@ -817,3 +817,15 @@ model InventoryWorkerHealth {
 
   @@map("inventory_worker_health")
 }
+
+/// Google Apps Script web app that holds the warehouse stock. A single row.
+model WarehouseSource {
+  id             String    @id @default("default")
+  url            String
+  encryptedToken String
+  /// Set after the source accepted the token.
+  pairedAt       DateTime?
+  updatedAt      DateTime  @updatedAt
+
+  @@map("warehouse_source")
+}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { IconDownload, IconArrowsDiff } from '@tabler/icons-react'
+import { IconAlertTriangle, IconDownload, IconArrowsDiff } from '@tabler/icons-react'
 import { Button } from '@/components/ui/button'
 import { INPUT_CLS, SELECT_CLS, LABEL_CLS } from '@/lib/ui-classes'
 import { type State, type Detail, type BackupNode, request, timestamp, panel } from './model'
@@ -61,17 +61,40 @@ async function readBook(url: string) {
   return { names: book.SheetNames, rows }
 }
 
+// Columns that say whether a row is in order, and the values that mean it is.
+const JUDGED = ['Status', 'Access', 'Findings', 'Attention', 'Result']
+const IN_ORDER = /^(OK(, .*)?|None|Not affected)?$/
+
+function saveCsv(name: string, rows: string[][]) {
+  // A leading apostrophe keeps a spreadsheet from running a device's text as a formula.
+  const cell = (value: unknown) =>
+    '"' +
+    String(value ?? '')
+      .replace(/^(?=[=+\-@])/, "'")
+      .replaceAll('"', '""') +
+    '"'
+  const text = rows.map((row) => row.map(cell).join(',')).join('\r\n')
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(new Blob(['\ufeff' + text], { type: 'text/csv' }))
+  link.download = name.toLowerCase().replaceAll(' ', '-') + '.csv'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
+
 function Workbook({ url }: { url: string }) {
   const { data, error } = useResult(url, readBook)
   const [tab, select] = useState('')
   const [filter, search] = useState('')
+  const [urgent, only] = useState(false)
   const [page, go] = useState(0)
   if (!data) return <p role="status">{error || 'Opening workbook…'}</p>
   const name = tab || data.names[0]
   const [header, ...rows] = data.rows(name)
-  const found = filter
-    ? rows.filter((r) => r.join(' ').toLowerCase().includes(filter.toLowerCase()))
-    : rows
+  const judged = JUDGED.map((title) => header?.indexOf(title) ?? -1).filter((i) => i >= 0)
+  const attention = rows.filter((r) => judged.some((i) => !IN_ORDER.test(r[i])))
+  const found = (urgent && judged.length ? attention : rows).filter((r) =>
+    r.join(' ').toLowerCase().includes(filter.toLowerCase()),
+  )
   return (
     <div className="space-y-3">
       <div className="grid gap-3 sm:grid-cols-2">
@@ -82,6 +105,7 @@ function Workbook({ url }: { url: string }) {
           onChange={(e) => {
             select(e.target.value)
             search('')
+            only(false)
             go(0)
           }}
         >
@@ -99,6 +123,31 @@ function Workbook({ url }: { url: string }) {
             go(0)
           }}
         />
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {judged.length > 0 && (
+          <Button
+            variant={urgent ? 'secondary' : 'outline'}
+            size="sm"
+            aria-pressed={urgent}
+            onClick={() => {
+              only(!urgent)
+              go(0)
+            }}
+          >
+            <IconAlertTriangle />
+            Needs attention · {attention.length}
+          </Button>
+        )}
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={!found.length}
+          onClick={() => saveCsv(name, [header, ...found])}
+        >
+          <IconDownload />
+          CSV of these rows
+        </Button>
       </div>
       <div className="max-h-[55vh] overflow-auto rounded-lg border">
         <table className="w-full text-left text-xs">

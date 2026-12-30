@@ -1,7 +1,10 @@
 """Read-only audit of IOS / IOS XE branch devices. Raw command output is never saved."""
 
+import ipaddress
 import json
 import re
+import socket
+import subprocess
 from datetime import datetime
 
 from netmiko import (
@@ -22,10 +25,12 @@ AAA = (
 )
 NTP = "show ntp status"
 PEERS = "show ntp associations"
-TIME = "show running-config | include ^ntp server|^ntp peer|^service timestamps"
+TIME = "show running-config | include ^ntp server|^ntp peer|^service timestamps|^clock timezone"
 SNMP = "show running-config | include ^snmp-server community"
 BGP = "show ip bgp summary"
 BGP_CONFIG = "show running-config | section ^router bgp"
+ROUTE_MAPS = "show running-config | include ^route-map"
+COMMUNITY_LISTS = "show running-config | include ^ip community-list"
 INTERFACES = "show running-config | section ^interface"
 ALLOWED = {
     CLOCK,
@@ -38,10 +43,16 @@ ALLOWED = {
     SNMP,
     BGP,
     BGP_CONFIG,
+    ROUTE_MAPS,
+    COMMUNITY_LISTS,
     INTERFACES,
 }
 
 IP = r"\d{1,3}(?:\.\d{1,3}){3}"
+# Details and received routes of one neighbor. Its address is only known at run time.
+NEIGHBOR = re.compile(
+    rf"show ip bgp neighbors {IP}(?: received-routes \| include [\w |.\[\]%]+)?"
+)
 UNREADABLE = "Not readable"
 SUMMARY = [
     "Hostname",
@@ -52,15 +63,21 @@ SUMMARY = [
     "Boot check",
     "Running image",
     "Boot variable",
+    "Config register",
     "AAA login servers",
+    "Other AAA servers",
     "NTP",
     "NTP source",
+    "NTP detail",
     "NTP configured",
     "Log timestamps",
+    "Debug timestamps",
+    "Time zone",
     "SNMP RO",
     "SNMP RW",
     "SNMP without ACL",
     "BGP established",
+    "BGP community lists",
     "Missing AAA servers",
     "Missing NTP servers",
     "Expected SNMP found",
@@ -72,12 +89,15 @@ NEIGHBORS = [
     "Hostname",
     "IP",
     "Neighbor",
+    "Local AS",
     "Remote AS",
     "State",
     "Prefixes received",
     "Route map in",
     "Route map out",
     "Description",
+    "Expected prefixes",
+    "Attention",
 ]
 
 
@@ -85,10 +105,13 @@ NEIGHBORS = [
 TRACKED = [
     "Version",
     "Boot check",
+    "Config register",
     "AAA login servers",
     "NTP",
     "NTP configured",
     "Log timestamps",
+    "Debug timestamps",
+    "Time zone",
     "SNMP RO",
     "SNMP RW",
     "SNMP without ACL",
@@ -111,7 +134,7 @@ class Session:
 
     def show(self, command):
         """Command output, or None when the device rejects it."""
-        if command not in self.allowed:
+        if command not in self.allowed and not NEIGHBOR.fullmatch(command):
             raise ValueError("Command is outside the read-only allowlist.")
         text = self.connection.send_command(command, read_timeout=90)
         clock = self.connection.send_command(self.clock_command, read_timeout=30)
@@ -218,18 +241,30 @@ def login_servers(text):
 
 
 def ntp(status, associations):
-    selected = re.search(r"^\s*\*[~#+]?\s*(\S+)", associations or "", re.M)
-    if status is None:
-        return UNREADABLE, ""
-    if re.search(r"clock is synchronized", status, re.I):
-        reference = re.search(r"reference is ([^,\s]+)", status, re.I)
+    """(state, source, stratum, reach and offset of the selected peer)."""
+    # Address, reference, stratum, when, poll, reach, delay, offset.
+    row = r"^\s*\*[~#+]?\s*(\S+)\s+(\S+)\s+(\d+)\s+\S+\s+\S+\s+([0-7]+)\s+\S+\s+(\S+)"
+    selected = re.search(row, associations or "", re.M)
+    detail = ""
+    if selected:
+        detail = f"Stratum {selected[3]}, reach {selected[4]}, offset {selected[5]} ms"
+    if re.search(r"clock is synchronized", status or "", re.I) or (
+        selected and not re.search(r"unsynchronized|ntp is not", status or "", re.I)
+    ):
+        reference = re.search(r"reference is ([^,\s]+)", status or "", re.I)
         source = selected or reference
-        return "Synchronized", source[1].rstrip(".") if source else ""
-    if re.search(r"clock is unsynchronized", status, re.I):
-        return "Not synchronized", ""
-    if re.search(r"ntp is not (?:enabled|running)", status, re.I):
-        return "Not enabled", ""
-    return UNREADABLE, ""
+        name = source[1].rstrip(".") if source else ""
+        own = name.startswith("127.127.") or "LOCL" in (
+            selected[2] if selected else name
+        )
+        return "Local clock" if own else "Synchronized", name, detail
+    if re.search(r"clock is unsynchronized", status or "", re.I):
+        if selected:
+            return "Conflict", selected[1], detail
+        return "Not synchronized", "", ""
+    if re.search(r"ntp is not (?:enabled|running)", status or "", re.I):
+        return "Not enabled", "", ""
+    return UNREADABLE, "", ""
 
 
 def communities(text):
@@ -268,6 +303,7 @@ def bgp(summary, config):
             ):
                 peers.setdefault(match[1], {})[match[2]] = match[3]
     rows = []
+    local = re.search(r"local AS number (\S+)", summary)
     for line in summary[header.end() :].splitlines():
         words = line.lstrip("* ").split()
         if len(words) < 10 or not re.fullmatch(IP, words[0]):
@@ -280,6 +316,7 @@ def bgp(summary, config):
         rows.append(
             [
                 words[0],
+                local[1] if local else "",
                 words[2],
                 "Established" if state.isdigit() else state,
                 int(state) if state.isdigit() else "",
@@ -287,6 +324,104 @@ def bgp(summary, config):
             ]
         )
     return rows
+
+
+def live_policy(text):
+    """Route maps in use for IPv4 unicast, including those inherited from a template."""
+    block = re.search(
+        r"^ *For address family: IPv4 Unicast *$(.*?)(?=^ *For address family:|\Z)",
+        text,
+        re.M | re.S | re.I,
+    )
+    found = {}
+    for key, word in (("in", "incoming"), ("out", "outgoing")):
+        match = block and re.search(
+            rf"Route map for {word} advertisements is (\S+)", block[1], re.I
+        )
+        found[key] = match[1] if match else ""
+    return found
+
+
+def received(show, neighbor, networks):
+    """Networks this neighbor sends. None without a readable table."""
+    words = "|".join(n.replace(".", "[.]") for n in networks)
+    text = show(
+        f"show ip bgp neighbors {neighbor} received-routes | include "
+        f"Network|Total number of prefixes|{words}|%|not enabled"
+    )
+    if text is None or not re.search(
+        r"^\s*Network\s+Next Hop|Total number of prefixes 0", text, re.M
+    ):
+        return None
+    header = re.search(r"^(\s*Network\s+)Next Hop", text, re.M)
+    width = len(header[1].split("\n")[-1]) if header else 0
+    # Only the first column counts. The same address can also be a next hop.
+    column = " ".join(line[:width] for line in text.splitlines())
+    return [
+        n for n in networks if re.search(rf"(?<![\d.]){re.escape(n)}(?![\d.])", column)
+    ]
+
+
+def check_neighbors(show, rows, config, expected, unread):
+    """Complete the neighbor rows and return (findings, community lists, missing)."""
+    findings, missing, lists = [], [], ""
+    networks = [
+        str(ipaddress.IPv4Network(p).network_address)
+        for p in expected.get("prefixes", [])
+    ]
+    wanted = {5: expected.get("route_in"), 6: expected.get("route_out")}
+    names = None
+    if any(wanted.values()):
+        text = show(ROUTE_MAPS)
+        if text is not None:
+            names = set(re.findall(r"^route-map (\S+)", text, re.M))
+    for row in rows:
+        notes, found = [], ""
+        if row[3] == "Established":
+            if "" in (row[5], row[6]) and config is not None:
+                live = live_policy(show("show ip bgp neighbors " + row[0]) or "")
+                row[5], row[6] = row[5] or live["in"], row[6] or live["out"]
+            for index, name in wanted.items():
+                if not name or row[index] in (name[0], UNREADABLE):
+                    continue
+                way = "in" if index == 5 else "out"
+                note = f"Route map {way} is not {name[0]}"
+                if names is not None and name[0] not in names:
+                    note += ", which does not exist on the router"
+                notes.append(note)
+                findings.append(f"BGP route map {way} is not {name[0]}")
+            if networks:
+                sent = received(show, row[0], networks)
+                if sent is None:
+                    found = UNREADABLE
+                    unread.append("BGP received routes")
+                else:
+                    lost = [n for n in networks if n not in sent]
+                    found = f"{len(sent)}/{len(networks)}"
+                    if lost:
+                        notes.append("Not received: " + ", ".join(lost))
+                        missing += lost
+        else:
+            notes.append("Not established")
+        row += [found, "; ".join(notes) or "None"]
+    if missing:
+        findings.append("BGP prefix missing")
+    if expected.get("lists"):
+        text = show(COMMUNITY_LISTS)
+        if text is None:
+            lists = UNREADABLE
+            unread.append("BGP community lists")
+        else:
+            found = set(
+                re.findall(
+                    r"^ip community-list (?:standard |expanded )?(\S+)", text, re.M
+                )
+            )
+            count = expected["lists"][0]
+            lists = f"{len(found)}/{count}"
+            if len(found) != count:
+                findings.append(f"BGP community lists are not {count}")
+    return list(dict.fromkeys(findings)), lists, list(dict.fromkeys(missing))
 
 
 def vlan_addresses(text, vlan):
@@ -317,7 +452,9 @@ def inspect(show, expected=None):
                 return text
         unread.append(label)
 
-    release, image = version(read("version", VERSION) or "")
+    text = read("version", VERSION) or ""
+    release, image = version(text)
+    register = re.search(r"^\s*Configuration register is (.+?)\s*$", text, re.M)
     boot_value = None
     for command in BOOT:
         text = show(command)
@@ -335,17 +472,26 @@ def inspect(show, expected=None):
         for ip in expected.get("aaa", [])
         if servers is not None and ip not in servers
     ]
+    others = [ip for ip in servers or [] if ip not in expected.get("aaa", [])]
     if missing_aaa:
         findings.append("AAA server missing")
     if servers == []:
         findings.append("Login does not use an AAA server")
 
-    state, source = ntp(show(NTP), show(PEERS))
-    if state.startswith("Not ") and state != UNREADABLE:
+    state, source, detail = ntp(show(NTP), show(PEERS))
+    if state in ("Not synchronized", "Not enabled"):
         findings.append(f"NTP {state.lower()}")
+    elif state == "Conflict":
+        findings.append("NTP status contradicts its peers")
+    elif state == "Local clock":
+        findings.append("NTP follows its own clock")
     text = read("NTP configuration", TIME)
     configured = re.findall(rf"^ntp (?:server|peer) .*?({IP})", text or "", re.M)
-    stamps = re.search(r"^service timestamps log (.+)$", text or "", re.M)
+    stamps = dict(
+        re.findall(r"^service timestamps (log|debug) (.+)$", text or "", re.M)
+    )
+    local = {kind: "localtime" in stamps.get(kind, "") for kind in ("log", "debug")}
+    zone = re.search(r"^clock timezone (.+?)\s*$", text or "", re.M)
     missing_ntp = [
         ip
         for ip in expected.get("ntp", [])
@@ -353,13 +499,19 @@ def inspect(show, expected=None):
     ]
     if missing_ntp:
         findings.append("NTP server missing")
-    if text is not None and "localtime" not in (stamps[1] if stamps else ""):
-        findings.append("Log timestamps are not local time")
+    if text is not None:
+        for kind in local:
+            if not local[kind]:
+                findings.append(f"{kind.title()} timestamps are not local time")
+        if any(local.values()) and not zone:
+            findings.append("No time zone is set, so local time is UTC")
 
     text = read("SNMP", SNMP)
     snmp = communities(text) if text is not None else None
     wanted = expected.get("snmp", [])
-    present = sum(name in snmp["names"] for name in wanted) if snmp else 0
+    # Communities are secrets, so a missing one is reported by its place in the list.
+    absent = [i for i, n in enumerate(wanted, 1) if snmp and n not in snmp["names"]]
+    present = len(wanted) - len(absent) if snmp else 0
     if snmp and present < len(wanted):
         findings.append("Expected SNMP community missing")
     if snmp and snmp["RW"]:
@@ -370,23 +522,21 @@ def inspect(show, expected=None):
     routing = show(BGP)
     # Switches without BGP do not need the second command.
     neighbors = bgp(routing, None) if routing else []
+    config = show(BGP_CONFIG) if neighbors else None
     if neighbors:
-        neighbors = bgp(routing, show(BGP_CONFIG))
+        neighbors = bgp(routing, config)
     if neighbors is None:
         unread.append("BGP")
         neighbors = []
-    established = sum(row[2] == "Established" for row in neighbors)
+    established = sum(row[3] == "Established" for row in neighbors)
     if established < len(neighbors):
         findings.append("BGP neighbor down")
-    missing_prefixes = []
-    for prefix in expected.get("prefixes", []) if neighbors else []:
-        text = show("show ip bgp " + prefix)
-        if text is None:
-            unread.append("BGP prefix")
-        elif "routing table entry for " + prefix not in text:
-            missing_prefixes.append(prefix)
-    if missing_prefixes:
-        findings.append("BGP prefix missing")
+    lists, missing_prefixes = "", []
+    if neighbors:
+        found, lists, missing_prefixes = check_neighbors(
+            show, neighbors, config, expected, unread
+        )
+        findings += found
 
     addresses = []
     if expected.get("vlan"):
@@ -415,11 +565,16 @@ def inspect(show, expected=None):
         boot_state,
         image,
         boot_value or "",
+        register[1] if register else "",
         UNREADABLE if servers is None else ", ".join(servers),
+        ", ".join(others) if expected.get("aaa") else "",
         state,
         source,
+        detail,
         ", ".join(dict.fromkeys(configured)),
-        stamps[1].strip() if stamps else "",
+        stamps.get("log", "").strip(),
+        stamps.get("debug", "").strip(),
+        zone[1] if zone else "",
         *([UNREADABLE] * 3 if snmp is None else (snmp["RO"], snmp["RW"], snmp["open"])),
         # Access switches often reject the command, so this alone is not a finding.
         (
@@ -427,9 +582,15 @@ def inspect(show, expected=None):
             if routing is None
             else f"{established}/{len(neighbors)}" if neighbors else ""
         ),
+        lists,
         ", ".join(missing_aaa),
         ", ".join(missing_ntp),
-        f"{present}/{len(wanted)}" if wanted and snmp else "",
+        (
+            f"{present}/{len(wanted)}"
+            + (f", missing no. {', '.join(map(str, absent))}" if absent else "")
+            if wanted and snmp
+            else ""
+        ),
         ", ".join(missing_prefixes),
         "; ".join(
             f"{name} {ip or 'no address'}{' (shutdown)' if down else ''}"
@@ -438,14 +599,90 @@ def inspect(show, expected=None):
     ], neighbors
 
 
+def ping(ip):
+    try:
+        done = subprocess.run(
+            ["ping", "-c", "2", ip], capture_output=True, timeout=5, check=False
+        )
+        return "OK" if done.returncode == 0 else "No reply"
+    except subprocess.TimeoutExpired:
+        return "No reply"
+    except OSError:
+        return "Not available"
+
+
+def port_open(ip, port=22):
+    try:
+        with socket.create_connection((ip, port), timeout=3):
+            return True
+    except OSError:
+        return False
+
+
 def connect(device):
-    """(connection, access). Exception text can hold credentials, so only its type is used."""
+    """(connection, access) with the first saved account that works.
+
+    The method that worked is kept on the device, so later sessions start with it.
+    """
+    logins = device.get("logins")
+    if not logins:
+        return open_session(device, device["device_type"], device)
+    if known := device.get("login"):
+        logins = [known, *(login for login in logins if login != known)]
+    ports, answers = {}, []
+    steps = device["steps"] = {}
+    for login in logins:
+        step = method({"login": login})
+        telnet = login["method"] == "telnet"
+        port = 23 if telnet else 22
+        if port not in ports:
+            ports[port] = port_open(device["ip"], port)
+        if not ports[port]:
+            answers.append("Unreachable")
+            steps[step] = "Port closed"
+            continue
+        kind = "cisco_ios_telnet" if telnet else device["device_type"]
+        connection, access = open_session(device, kind, login)
+        steps[step] = access
+        if connection:
+            device["login"] = login
+            device["username"] = login["username"]
+            device["password"] = login["password"]
+            try:
+                prompt = connection.find_prompt().strip().rstrip("#> ").strip("()")
+            except Exception:
+                prompt = ""
+            if device.get("hostname") == device["ip"] and prompt != "Cisco Controller":
+                device["hostname"] = prompt or device["ip"]
+            return connection, access
+        answers.append(access)
+    for access in ("Authentication failed", "Connection failed", "Unreachable"):
+        if access in answers:
+            return None, access
+
+
+def method(device):
+    """The sign-in that worked, such as `SSH primary`."""
+    login = device.get("login")
+    if not login:
+        return ""
+    name = "SSH" if login["method"] == "ssh" else "Telnet"
+    return f"{name} {login['account'].lower()}"
+
+
+def access_text(device, access):
+    used = method(device) if access == "OK" else ""
+    return f"{access}, {used}" if used else access
+
+
+def open_session(device, kind, login):
+    """Exception text can hold credentials, so only its type is used."""
     params = {
-        "device_type": device["device_type"],
+        "device_type": kind,
         "host": device["ip"],
-        "username": device["username"],
-        "password": device["password"],
-        "secret": device["password"],
+        "username": login["username"],
+        "password": login["password"],
+        "secret": login["password"],
         "conn_timeout": 30,
         "auth_timeout": 30,
         "banner_timeout": 30,
@@ -467,12 +704,13 @@ def connect(device):
 
 
 def audit_device(device, expected=None):
+    if device.get("logins"):
+        device["ping"] = ping(device["ip"])
     connection, access = connect(device)
     if not connection:
         return access, None, []
     try:
-        routes = {"show ip bgp " + p for p in (expected or {}).get("prefixes", [])}
-        session = Session(connection, ALLOWED | routes)
+        session = Session(connection, ALLOWED)
         values, neighbors = inspect(session.show, expected)
         return "OK", [*values, session.clock], neighbors
     except Exception:
@@ -511,7 +749,7 @@ def compare(previous, access, values, neighbors, now):
     row = dict(zip(SUMMARY[3:], values))
     known = previous and previous["values"]
     current = {k: row[k] for k in TRACKED if row[k] != UNREADABLE}
-    peers = {peer[0]: peer[2] for peer in neighbors}
+    peers = {peer[0]: peer[3] for peer in neighbors}
     # A partly read device cannot prove that a finding was resolved.
     complete = "Not readable" not in row["Findings"]
     findings = [
@@ -577,7 +815,7 @@ def run(config, out, result, map_devices, record):
         access, values, neighbors = outcome or ("Audit failed", None, [])
         label = [device["hostname"], device["ip"]]
         record(result, group, device, values is not None)
-        summary.append([*label, access, *(values or [])])
+        summary.append([*label, access_text(device, access), *(values or [])])
         peers += [[*label, *row] for row in neighbors]
         old = previous.get(device["ip"])
         rows, latest[device["ip"]] = compare(old, access, values, neighbors, now)
@@ -587,12 +825,20 @@ def run(config, out, result, map_devices, record):
             metrics["with findings"] += row["Findings"] != "None"
             metrics["not on NTP"] += row["NTP"] in ("Not synchronized", "Not enabled")
             metrics["boot mismatch"] += row["Boot check"] == "Different"
-            metrics["BGP down"] += sum(peer[2] != "Established" for peer in neighbors)
+            metrics["BGP down"] += sum(peer[3] != "Established" for peer in neighbors)
     metrics["changes"] = len(changes)
     result["metrics"] = metrics
     book = Workbook()
     book.remove(book.active)
     add_sheet(book, "Summary", SUMMARY, summary)
+    methods = [method({"login": login}) for login in devices[0].get("logins", [])]
+    if methods:
+        rows = [
+            [d["hostname"], d["ip"], d.get("ping", "")]
+            + [d.get("steps", {}).get(m, "Not needed") for m in methods]
+            for d in devices
+        ]
+        add_sheet(book, "Access", ["Hostname", "IP", "Ping", *methods], rows)
     if peers:
         add_sheet(book, "BGP neighbors", NEIGHBORS, peers)
     if changes:

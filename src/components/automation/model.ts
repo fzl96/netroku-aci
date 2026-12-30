@@ -11,6 +11,32 @@ export type Settings = {
   ready: boolean
   customSaved: boolean
   options: Option[]
+  // Only on features that take typed addresses instead of an inventory file.
+  targets?: { key: string; label: string; text: string }[]
+  choices?: boolean
+  source?: 'manual' | 'dnac'
+  discover?: boolean
+}
+export type AccessState = {
+  accounts: { key: string; username: string; saved: boolean }[]
+  telnet: boolean
+  hosts: string
+  dnac: { url: string; username: string; saved: boolean }
+  directory: {
+    busy: boolean
+    note: string
+    error: string
+    time: number | null
+    devices: {
+      ip: string
+      hostname: string
+      kind: string
+      model: string
+      version: string
+      reachable: boolean
+      site: string
+    }[]
+  }
 }
 export type Option = {
   key: string
@@ -30,6 +56,7 @@ export type CutoverStep = {
 }
 export type CutoverBranch = {
   site: string
+  name?: string
   position: string
   ready: boolean
   blocked: string[]
@@ -37,6 +64,9 @@ export type CutoverBranch = {
   devices: { ip: string; hostname: string }[]
   plans: Record<'rollback' | 'rollout', CutoverStep[]>
   digest: string
+  // Only on saved branches: when it was checked, and why it needs a new check.
+  checked?: number
+  recheck?: string
   steps?: CutoverStep[]
   outcome?: string
 }
@@ -55,6 +85,8 @@ export type Detail = Run & {
   warnings?: string[]
   mode?: 'check' | 'rollback' | 'rollout'
   requestedBy?: string
+  request?: { mode: string }
+  progress?: { done: number; total: number } | null
   branches?: CutoverBranch[]
 }
 export type State = {
@@ -62,6 +94,8 @@ export type State = {
   configured: boolean
   busy: boolean
   execution?: boolean
+  saved?: CutoverBranch[]
+  accounts?: boolean
   healthWorkers?: Record<string, number>
   healthCounts?: Record<string, number>
   otherBusy?: boolean

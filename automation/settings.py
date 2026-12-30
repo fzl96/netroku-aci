@@ -8,21 +8,13 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import access
 import options
 
 DATA = Path(os.getenv("AUTOMATION_DATA", "data")).resolve()
 ZONE = os.getenv("AUTOMATION_TIMEZONE", "Asia/Jakarta")
 BACKUP = "site;hostname;description;device_type;ip;username;password"
 HEALTH = "hostname;ip;device_type;username;password"
-IOS_TYPES = ("cisco_ios", "cisco_xe", "cisco_ios_telnet")
-# Features that sign in to each listed address once, with their accepted types.
-DIRECT_TYPES = {
-    "branch-audit": IOS_TYPES,
-    "branch-discovery": (*IOS_TYPES, "cisco_nxos"),
-    "security-advisories": (*IOS_TYPES, "cisco_nxos"),
-    "cutover": IOS_TYPES,
-    "wlc-checklist": ("cisco_xe", "cisco_wlc"),
-}
 HEALTH_GROUPS = {"health-aci": "APIC", "health-legacy": "Devices"}
 FORMATS = {
     "backup": {
@@ -32,11 +24,12 @@ FORMATS = {
         "APIC": "site;device;ip;username;password",
     },
     **{feature: {group: HEALTH} for feature, group in HEALTH_GROUPS.items()},
-    "branch-audit": {"Devices": HEALTH},
-    "branch-discovery": {"Routers": "site;" + HEALTH, "Head office": "site;" + HEALTH},
-    "cutover": {"Devices": "site;role;" + HEALTH},
-    "security-advisories": {"Devices": HEALTH},
-    "wlc-checklist": {"Controllers": HEALTH},
+    # These take typed addresses, so only the name of each worker pool matters.
+    "branch-audit": {"Devices": ""},
+    "branch-discovery": {"Routers": "", "Head office": ""},
+    "cutover": {"Devices": ""},
+    "security-advisories": {"Devices": ""},
+    "wlc-checklist": {"Controllers": ""},
 }
 
 
@@ -112,14 +105,7 @@ def inventory(feature, group, text):
                     raise Invalid(
                         f"{error} requires the matching platform. Use apic for ACI health."
                     )
-                types = DIRECT_TYPES.get(feature)
-                if types and kind not in types:
-                    raise Invalid(f"{error} requires {', '.join(types)}.")
                 device["device_type"] = kind
-            if "role" in device:
-                device["role"] = device["role"].lower()
-                if device["role"] not in ("router", "switch"):
-                    raise Invalid(f"{error} requires the role router or switch.")
             if device.get("site", "").startswith("HO/"):
                 device["site"] = device["site"].replace("/", "_")
             name = device.get("hostname") or device.get("device") or device.get("site")
@@ -140,8 +126,6 @@ def inventory(feature, group, text):
                         f"{error} conflicts with line {line}. Check the site, device and IP."
                     )
                 backup_names.setdefault(label, []).append(device)
-            elif feature in DIRECT_TYPES:
-                identity = device["ip"].casefold()
             else:
                 identity = (health_feature(device), name[:31].casefold())
             if identity in seen:
@@ -215,6 +199,16 @@ def public_settings(feature, config):
         group: config.get("workers", {}).get(group, 10) for group in FORMATS[feature]
     }
     result["counts"] = {k: len(v) for k, v in config.get("devices", {}).items()}
+    if feature in access.TARGETS:
+        saved = access.saved_targets(feature, config)
+        result["counts"] = {k: len(v) for k, v in saved.items()}
+        result["targets"] = [
+            dict(key=key, label=label, text=access.as_text(saved.get(key, [])))
+            for key, label in access.TARGETS[feature].items()
+        ]
+        result["choices"] = feature in access.DISCOVER
+        result["source"] = config.get("source", "manual")
+        result["discover"] = bool(config.get("discover"))
     result["options"] = options.public(feature, config.get("options", {}))
     result["ready"] = all(webex(feature, config))
     result["customSaved"] = bool(config.get("token") and config.get("room"))
@@ -222,6 +216,9 @@ def public_settings(feature, config):
 
 
 def configure(feature, data, old):
+    typed = feature in access.TARGETS
+    if typed and isinstance(data, dict):
+        data = {"workers": old.get("workers", {}), **data, "uploads": {}}
     if (
         not isinstance(data, dict)
         or not isinstance(data.get("workers"), dict)
@@ -239,8 +236,8 @@ def configure(feature, data, old):
         "webex",
     ):
         config[key] = data.get(key, config[key])
-    for key in ("counts", "ready", "customSaved", "options"):
-        del config[key]
+    for key in ("counts", "ready", "customSaved", "options", "targets", "choices"):
+        config.pop(key, None)
     try:
         config["options"] = options.update(
             feature, data.get("options"), old.get("options", {})
@@ -285,9 +282,20 @@ def configure(feature, data, old):
                 devices.pop(group, None)
             else:
                 devices[group] = inventory(feature, group, content)
-    if not devices:
+    if typed:
+        config["targets"] = access.update_targets(feature, data.get("targets"), old)
+        if config["cadence"] != "manual" and not any(config["targets"].values()):
+            raise Invalid("Enter at least one address before scheduling.")
+        if data.get("source") in ("manual", "dnac"):
+            config["source"] = data["source"]
+        if feature in access.DISCOVER and type(data.get("discover")) is bool:
+            config["discover"] = data["discover"]
+        # A list picked from Catalyst Center already has its switches.
+        config["discover"] = config["discover"] and config["source"] == "manual"
+    elif not devices:
         raise Invalid("Upload at least one inventory CSV.")
-    config["devices"] = devices
+    else:
+        config["devices"] = devices
     base = output_base(feature, config)
     try:
         base.mkdir(mode=0o700, parents=True, exist_ok=True)

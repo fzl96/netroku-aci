@@ -20,7 +20,9 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from flask import Flask, request, send_file
 from werkzeug.exceptions import HTTPException
 
+import access
 import cutover
+import dnac
 from settings import (
     DATA,
     FORMATS,
@@ -36,6 +38,7 @@ from settings import (
     roots,
 )
 
+directory = dnac.Directory()
 app = Flask(__name__, static_folder=None)
 app.config["MAX_CONTENT_LENGTH"] = 32 * 1024 * 1024
 
@@ -191,12 +194,25 @@ def run_job(identifier):
             finish(identifier, result)
             return
         change = json.loads(row["result"]).get("request")
+        shared = get_config(db, access.FEATURE)
+    if change and feature == "cutover":
+        # Chosen branches can come from an older list than the one typed now.
+        names = change.get("names", {})
+        chosen = [{"ip": s, "name": names.get(s, "")} for s in change["sites"]]
+        config = {**config, "targets": {"Devices": chosen}}
+    if change and change["mode"] == "check":
+        change = None
     if change and time.time() > change["expires"]:
         # An approved change must not start long after it was approved.
         finish(
             identifier,
             {"status": "failed", "error": "Not started in time. Nothing changed."},
         )
+        return
+    try:
+        config = access.prepare(feature, config, shared)
+    except access.AccessError as error:
+        finish(identifier, {"status": "failed", "error": str(error)})
         return
     result = execute(feature, config, out, previous, change)
     if previous:
@@ -298,7 +314,7 @@ def worker():
 
 @app.errorhandler(Exception)
 def report_error(error):
-    if isinstance(error, Invalid):
+    if isinstance(error, (Invalid, access.AccessError)):
         return {"error": str(error)}, 400
     if isinstance(error, HTTPException):
         return {"error": error.name}, error.code
@@ -457,16 +473,87 @@ def save_profiles(db, feature, body, config, now):
     return {"saved": True}
 
 
+def access_request(write):
+    """Accounts shared by the typed features, and the Catalyst Center device list."""
+    with database(write) as db:
+        saved = get_config(db, access.FEATURE)
+        if not write:
+            return {**access.public(saved), "directory": directory.snapshot()}
+        body = request.get_json()
+        action = body.get("action") if isinstance(body, dict) else None
+        if action == "save":
+            updated = access.configure(body, saved)
+            if updated["dnac"].get("url") != saved.get("dnac", {}).get("url"):
+                directory.clear()
+            db.execute(
+                "INSERT OR REPLACE INTO profiles VALUES(?,?,NULL)",
+                (access.FEATURE, encrypt(access.FEATURE, updated)),
+            )
+            return {"saved": True}
+        if action == "fetch":
+            if not saved.get("dnac"):
+                raise Invalid("Add the Catalyst Center address under Accounts first.")
+            if not directory.start(saved["dnac"]):
+                return {"error": "The device list is still being read."}, 409
+            return {"started": True}, 202
+        raise Invalid("Invalid action.")
+
+
+def checked_file(config):
+    return output_base("cutover", config) / cutover.CHECKED
+
+
+def checked_branches(config):
+    return cutover.load(checked_file(config))
+
+
+def chosen_branches(config, body):
+    """Saved branches named in a request."""
+    saved, sites = checked_branches(config), body.get("sites")
+    if not isinstance(sites, list) or not sites or any(s not in saved for s in sites):
+        raise Invalid("Choose at least one saved branch.")
+    return saved, sites
+
+
+def stop_job(db, feature, body):
+    """End a job. A cutover finishes the device it is changing, unless it is forced."""
+    row = db.execute(
+        """SELECT id,status,folder,result FROM runs
+        WHERE feature=? AND status IN ('queued','running','aborting')""",
+        (feature,),
+    ).fetchone()
+    if not row:
+        raise Invalid("This job has already finished.")
+    change = json.loads(row["result"]).get("request", {})
+    if (
+        row["status"] == "running"
+        and change.get("mode") in cutover.MODES
+        and body.get("force") is not True
+    ):
+        folder = checked_folder(row["folder"])
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "stop").touch()
+        return {"stopping": True}, 202
+    status = "aborted" if row["status"] == "queued" else "aborting"
+    db.execute(
+        "UPDATE runs SET status=?,finished=?,result=? WHERE id=?",
+        (
+            status,
+            time.time(),
+            json.dumps({"error": "Stopped by an administrator."}),
+            row["id"],
+        ),
+    )
+    return {"stopping": True}, 202
+
+
 def execute_cutover(db, config, body, now):
     if db.execute(
         "SELECT 1 FROM runs WHERE status IN ('queued','running','aborting')"
     ).fetchone():
         return {"error": "Wait until no other automation job is active."}, 409
-    check = db.execute(
-        "SELECT * FROM runs WHERE feature='cutover' ORDER BY created DESC LIMIT 1"
-    ).fetchone()
     try:
-        change = cutover.approve(check, body, now)
+        change = cutover.approve(checked_branches(config), body)
     except ValueError as exc:
         raise Invalid(str(exc)) from exc
     actor = request.headers.get("X-Actor", "Admin")
@@ -498,6 +585,8 @@ def work():
         from pm.projects import handle_request
 
         return handle_request(database, encrypt, decode, active, artifact)
+    if feature == access.FEATURE:
+        return access_request(request.method == "POST")
     if feature not in FORMATS:
         raise Invalid("Unknown feature.")
     write = request.method == "POST"
@@ -509,6 +598,9 @@ def work():
         ).fetchone()
         config = decode(feature, profile["config"]) if profile else {}
         if write:
+            stop = request.get_json()
+            if isinstance(stop, dict) and stop.get("action") == "stop":
+                return stop_job(db, feature, stop)
             if active(db, feature):
                 return {
                     "error": "Wait for this job to finish before making changes."
@@ -535,7 +627,42 @@ def work():
                     "id": enqueue(db, feature, config, actor, now),
                     "otherId": enqueue(db, other, other_config, actor, now),
                 }, 202
-            if body.get("action") == "run" and profile:
+            if feature == "cutover" and body.get("action") == "forget":
+                saved, sites = chosen_branches(config, body)
+                left = {s: b for s, b in saved.items() if s not in sites}
+                cutover.store(checked_file(config), left)
+                return {"saved": True}
+            if feature == "cutover" and body.get("action") == "check-again":
+                saved, sites = chosen_branches(config, body)
+                if not get_config(db, access.FEATURE).get("accounts"):
+                    raise Invalid("Add a sign-in account first. Choose Accounts.")
+                actor = request.headers.get("X-Actor", "Admin")
+                identifier = enqueue(db, feature, config, actor, now)
+                again = {
+                    "mode": "check",
+                    "sites": sites,
+                    "names": {s: saved[s]["name"] for s in sites},
+                }
+                db.execute(
+                    "UPDATE runs SET result=? WHERE id=?",
+                    (json.dumps({"request": again}), identifier),
+                )
+                return {"id": identifier}, 202
+            if body.get("action") == "run" and feature in access.TARGETS:
+                if "targets" in body or not profile:
+                    # Running keeps the typed list for the next visit and schedule.
+                    fields = ("targets", "source", "discover")
+                    typed = {k: body[k] for k in fields if k in body}
+                    config = configure(feature, typed, config)
+                    due = profile["due"] if profile else None
+                    db.execute(
+                        "INSERT OR REPLACE INTO profiles VALUES(?,?,?)",
+                        (feature, encrypt(feature, config), due),
+                    )
+                access.prepare(feature, config, get_config(db, access.FEATURE))
+            elif body.get("action") == "run" and not profile:
+                raise Invalid("Save settings before running.")
+            if body.get("action") == "run":
                 return {
                     "id": enqueue(
                         db,
@@ -587,9 +714,16 @@ def work():
                 "folder": selected["folder"],
                 "created": selected["created"],
             }
+            if selected["status"] == "running":
+                path = Path(selected["folder"]) / "progress.json"
+                detail["progress"] = cutover.load(path) or None
         return dict(
             **health,
+            accounts=bool(get_config(db, access.FEATURE).get("accounts")),
             execution=feature == "cutover" and cutover.enabled(),
+            saved=(
+                list(checked_branches(config).values()) if feature == "cutover" else []
+            ),
             settings=public_settings(feature, config),
             configured=bool(profile),
             due=profile["due"] if profile else None,

@@ -49,7 +49,7 @@ The application has five product areas:
 1. ACI monitoring reads synchronized snapshots for endpoints, endpoint groups (EPGs), interfaces, nodes, and hardware.
 2. ACI workflows validate, deploy, and roll back bulk CSV configuration against an Application Policy Infrastructure Controller (APIC).
 3. Legacy monitoring accepts complete snapshots from an external IOS/NX-OS collector and renders device, health, interface, endpoint, and hardware lifecycle views. Lifecycle dates come from the hand-maintained catalog in `src/lib/legacy/lifecycle/catalog.ts`.
-4. Physical inventory manages sites, racks, devices, rack placement, and device stacks. Warehouse Stock is a read-only view of an external stock source configured with `WAREHOUSE_STOCK_URL` and `WAREHOUSE_STOCK_TOKEN`.
+4. Physical inventory manages sites, racks, devices, rack placement, and device stacks. Warehouse Stock shows a Google Sheet through its Apps Script web app. An administrator connects it on the page (`WarehouseSource`, one row, encrypted token). Members read it and administrators change it. The sheet stays the only copy of the stock.
 5. Administration manages APIC hosts, synchronization schedules, users, audit history, and application settings.
 
 The public landing page and Fumadocs documentation are outside the authenticated application shell.

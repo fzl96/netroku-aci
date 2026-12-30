@@ -29,16 +29,13 @@ On Windows activate with `.venv\Scripts\Activate.ps1` in PowerShell. Run the wor
 
 ## Inventory formats
 
-Download a template from the feature. UTF-8 CSVs can be headerless or use exactly the template columns, with semicolons or commas. Use CSV quoting for embedded separators. The combined JSON request must fit within 8 MiB. Validation messages identify the group and line without echoing the row.
+These files are used by backups and health checks. Branch Audit, Branches & HO, Cutover, Security Advisories and WLC Checklist need no file. See [Device accounts and addresses](#device-accounts-and-addresses). Download a template from the feature. UTF-8 CSVs can be headerless or use exactly the template columns, with semicolons or commas. Use CSV quoting for embedded separators. The combined JSON request must fit within 8 MiB. Validation messages identify the group and line without echoing the row.
 
-| Feature or group | Fields in order |
-| --- | --- |
-| Backup DC, HO, Branch | `site;hostname;description;device_type;ip;username;password` |
-| Backup APIC | `site;device;ip;username;password` |
-| Shared ACI and Legacy health, Branch Audit | `hostname;ip;device_type;username;password` |
-| Security Advisories, WLC Checklist | `hostname;ip;device_type;username;password` |
-| Branches & HO Routers, Head office | `site;hostname;ip;device_type;username;password` |
-| Cutover | `site;role;hostname;ip;device_type;username;password` |
+| Feature or group             | Fields in order                                              |
+| ---------------------------- | ------------------------------------------------------------ |
+| Backup DC, HO, Branch        | `site;hostname;description;device_type;ip;username;password` |
+| Backup APIC                  | `site;device;ip;username;password`                           |
+| Shared ACI and Legacy health | `hostname;ip;device_type;username;password`                  |
 
 The backup description can be empty. The worker converts historical `HO/` prefixes to `HO_`. Names must be safe directory and sheet names. Backup imports use full names, count identical rows once and append @IP to distinguish different addresses for a repeated name.
 
@@ -59,43 +56,57 @@ ACI workers limit parallel sites for both snapshot collection and health reporti
 - **Health checks** have separate reports, metrics and compressed snapshots. A successful collection can contain device faults. Review the dashboard and individual sheets. Complete runs compare to the last fully successful collection of the same platform. Partial and failed collections do not replace that baseline.
 - The workbook viewer supports sheet selection, text search and pages of 100 rows. Downloads preserve the original Excel layout.
 
+## Device accounts and addresses
+
+Branch Audit, Branches & HO, Cutover, Security Advisories and WLC Checklist share one set of accounts. Open **Accounts** on any of them once and enter:
+
+- **Primary** and **Secondary** device logins. The worker tries SSH with the primary account, SSH with the secondary, then Telnet with each. Telnet sends passwords unencrypted and can be turned off. The report shows the login that worked.
+- **Wireless**, an optional separate login for wireless controllers.
+- **Finding devices**, the last octets branch switches use. Leave it blank to use CDP only.
+- **Catalyst Center** address and login, optional.
+
+Then type or paste IP addresses into the feature, separated by spaces, commas or lines. A line with one address can include a name, such as `192.0.2.1 East`. You can also choose **Catalyst Center**, read its device list and select devices by type, site or name. The list is kept for scheduled runs. At most 2,000 addresses fit in one list.
+
+Passwords are encrypted and never shown again. Changing a username or the Catalyst Center address requires its password again. The worker only reads the device list from Catalyst Center and does not verify its certificate, which is normally self-signed. Addresses from an inventory uploaded to an earlier version are kept. Its logins are not, so enter the accounts once.
+
 ## Branch Audit
 
-1. Open **Netroku Automation → Branch Audit** and upload one row per router or switch. Accepted types are `cisco_ios`, `cisco_xe` and `cisco_ios_telnet`. Each address can appear once.
+1. Open **Netroku Automation → Branch Audit** and enter router or switch addresses. Choose **Find switches from routers** to include the switches behind each router.
 2. Choose **Run now** or set a schedule. The worker signs in to each device directly, runs a fixed list of `show` commands and follows each one with `show clock`. It never enters configuration mode.
 3. Open `branch-audit.xlsx` in the results. **Summary** has one row per device. **BGP neighbors** appears when a device has neighbors.
 
-| Area | Reported | Listed as a finding |
-| --- | --- | --- |
-| Access | Unreachable, authentication failed or OK | Counted as failed |
-| Version | Release, running image and boot variable | Boot variable unset or different from the running image |
-| AAA | Servers used by login | Login does not use an AAA server |
-| NTP | State, source and configured servers | Not synchronized, or log timestamps not in local time |
-| SNMP | Number of RO and RW communities | Write access or no ACL |
-| BGP | State, prefixes, route maps and description | Neighbor not established |
+| Area    | Reported                                                     | Listed as a finding                                                            |
+| ------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| Access  | Unreachable, authentication failed or OK                     | Counted as failed                                                              |
+| Version | Release, running image and boot variable                     | Boot variable unset or different from the running image                        |
+| AAA     | Servers used by login                                        | Login does not use an AAA server                                               |
+| NTP     | State, source, stratum, reach, offset and configured servers | Not synchronized, following its own clock, or timestamps not in local time     |
+| SNMP    | Number of RO and RW communities                              | Write access or no ACL                                                         |
+| BGP     | State, prefixes, route maps, community lists and description | Neighbor not established, other route maps, or an expected prefix not received |
 
 A rejected or unrecognized command is reported as **Not readable**. A switch that rejects the BGP command is not listed as a finding. Community strings, AAA keys and raw output are not saved. NTP and TACACS compliance against expected servers remains under **Inventory → Compliance**. Results are not sent to Webex.
 
-Set your own standard under **Settings → Options**: AAA servers, NTP servers, SNMP communities, BGP prefixes, and the address a VLAN must end with, such as VLAN 33 ending in `.78`. Each blank field skips its check. SNMP communities are stored encrypted and never shown again. The **Changes** sheet lists what differs from the previous audit of the same device.
+Set your own standard under **Settings → Options**: AAA servers, NTP servers, SNMP communities, BGP prefixes, route maps, the number of community lists, and the address a VLAN must end with. The VLAN, route map and community list checks are filled in. Each blank field skips its check. SNMP communities are stored encrypted and never shown again. The **Changes** sheet lists what differs from the previous audit of the same device.
 
 ## Branches & HO
 
-Upload branch routers under **Routers** and head-office devices under **Head office**. For each router the worker reads its inventory, CDP neighbors and ARP table, then signs in to the switches it finds with the router's account. `branches.xlsx` lists the model, serial number and access result for every device. A device seen in an earlier run but not in this one stays in the list as **Not found**. Use **Settings → Options** to choose which last octets can be switches. Only `show` commands run.
+Enter branch routers under **Routers** and head-office devices under **Head office**. For each router the worker reads its inventory, CDP neighbors and ARP table, then signs in to the switches it finds. `branches.xlsx` lists the model, serial number and access result for every device. A device seen in an earlier run but not in this one stays in the list as **Not found**. Only `show` commands run.
 
 ## Cutover
 
-Cutover moves a branch between SD-WAN and its router by shutting or enabling interfaces. **Changes are off by default.** Checks work without them. To allow changes, set `AUTOMATION_CUTOVER=enabled` for the worker and restart it.
+Cutover moves a branch between SD-WAN and its router by shutting or enabling interfaces. **Administrators can start changes by default.** To allow checks only, set `AUTOMATION_CUTOVER=off` for the worker and restart it.
 
-1. Upload one `router` row for each site. Under **Branch rules**, enter the user VLANs, the handoff VLAN, protected VLANs, and the words or MAC prefixes that identify the SD-WAN trunk. Add a `switch` row only for a switch that needs another account.
-2. Choose **Run check**. It finds the switches, reads each device and shows the current position and the exact steps for both directions. A branch is blocked when a listed device or a CDP switch neighbor cannot be read, or when the trunk cannot be identified.
-3. Choose a direction, select branches, confirm the review and type the phrase shown. Only the latest check can be used, for up to 60 minutes.
+1. Review **Branch rules**: the user VLANs, the handoff VLAN, protected VLANs, and the words or MAC prefixes that identify the SD-WAN trunk. They are filled in and can be changed. Then enter the branch router addresses.
+2. Choose **Check**. It finds the switches, reads each device and shows the current position and the exact steps for both directions. A branch is blocked when the trunk cannot be identified. A found switch that cannot be read is skipped and noted.
+3. Choose a direction, select branches, confirm the review and type the phrase shown. Checked branches stay in the list until they are removed, so a branch can be moved back without a new check.
+4. **Stop** ends a cutover before the next device. The branch is then marked for a new check.
 
-| Direction | Steps | Saved on the device |
-| --- | --- | --- |
-| Rollback to router | Enable user VLANs and other VLANs with clients, then shut the SD-WAN trunk | No |
-| Rollout to SD-WAN | Enable the trunk, wait for its link, then shut user VLANs and any VLAN the last rollback enabled | Yes |
+| Direction          | Steps                                                                                            | Saved on the device |
+| ------------------ | ------------------------------------------------------------------------------------------------ | ------------------- |
+| Rollback to router | Enable user VLANs and other VLANs with clients, then shut the SD-WAN trunk                       | No                  |
+| Rollout to SD-WAN  | Enable the trunk, wait for its link, then shut user VLANs and any VLAN the last rollback enabled | Yes                 |
 
-**Switches.** The check looks for switches on the router's /24 through CDP and, for the last octets under **Switch address range**, the ARP table. If both show nothing, it tries port 22 on that range. It signs in with the router's account. An address found only through ARP or port 22 that cannot be read is skipped and noted, because it may not be a switch.
+**Switches.** The check looks for switches on the router's /24 through CDP and, for the last octets set under **Accounts → Finding devices**, the ARP table. If both show nothing, it tries port 22 on that range. Read the notes before a cutover, because a skipped switch may still hold the trunk.
 
 **Other VLANs.** A rollback also enables a shut router VLAN when more clients than **Clients that keep a VLAN on** use it, counted from MAC addresses on access ports now or in the last 30 days. The plan shows the count. The next rollout shuts only the VLANs that the rollback enabled. Leave the field blank to change user VLANs only.
 
@@ -103,18 +114,27 @@ Every device in a branch is read again before the first change. The branch is le
 
 ## Security Advisories
 
-The worker reads each device and looks up its software version in the Cisco PSIRT openVuln API. Create an application at `apiconsole.cisco.com`, then enter its client ID and secret under **Settings → Options**. The worker needs outbound HTTPS to `id.cisco.com` and `apix.cisco.com`. It sends only the software type and version.
+The worker reads each device and compares its software version with Cisco's public advisory list. No Cisco account or API key is needed. An index of the list comes with the worker (`automation/advisory_feed.json.gz`), and each run adds what Cisco published since. This needs outbound HTTPS to `sec.cloudapps.cisco.com`. Without it, the run uses the saved list and gives its date as a warning. Nothing about a device is sent.
 
 On IOS and IOS XE, each advisory for the version is then compared with the running configuration and a few `show` commands. The output stays in memory and is not saved. **Findings** gives a result and a reason for every device and advisory:
 
-| Result | Meaning |
-| --- | --- |
-| Affected | Every condition in the advisory was found on the device |
-| Check manually | A condition cannot be proven, or the advisory has no rule yet |
-| Not affected | A required condition is absent, or the advisory covers other models |
+| Result              | Meaning                                                                                          |
+| ------------------- | ------------------------------------------------------------------------------------------------ |
+| Affected            | Every condition in the advisory was found on the device                                          |
+| Check manually      | A condition cannot be proven, or the advisory has no rule yet                                    |
+| Not affected        | A required condition is absent, or the advisory covers other models                              |
 | Matches the version | The configuration was not compared, for example on NX-OS or when it could not be read completely |
 
-The rules are in `automation/advisory_rules.py`. **Critical**, **High** and **Medium** count affected advisories, or every advisory for the version when the configuration was not compared. **Fixed from** is the lowest release that fixes all open advisories. A version that could not be looked up shows **Not checked**, never as clear. **New** marks advisories added since the last lookup of that version.
+The rules are in `automation/advisory_rules.py`. **Critical**, **High** and **Medium** count affected advisories, or every advisory for the version when the configuration was not compared. **New** marks advisories added since the last check of that version.
+
+| Status    | Meaning                                                                   |
+| --------- | ------------------------------------------------------------------------- |
+| Upgrade   | At least one Critical or High advisory affects the device                 |
+| Attention | Something needs a manual check, or Cisco's list does not know the version |
+| OK        | No advisory affects the device                                            |
+| No data   | The device could not be read                                              |
+
+**Recommended** and **Upgrade through** come from `automation/advisory_upgrades.py`, copied by hand from the Cisco pages linked in **Source** on 18 December 2026. Review them regularly, and read the release notes before an upgrade.
 
 ## WLC Checklist
 
@@ -126,17 +146,21 @@ The account must be able to sign in to both the web page and the command line. T
 
 ## Warehouse Stock
 
-**Inventory → Warehouse Stock** shows a read-only copy of an external stock list to every signed-in user. Set `WAREHOUSE_STOCK_URL` (HTTPS) and `WAREHOUSE_STOCK_TOKEN` on the app. Netroku sends `POST {"token": "…", "fn": "api_load"}` and expects this JSON. Other fields are ignored.
+**Inventory → Warehouse Stock** works on a stock list kept in a Google Sheet behind an Apps Script web app. It needs no environment variable. An administrator pastes the web app URL on the page once. Netroku creates a random token, pairs it with the source and stores both, with the token encrypted by `ENCRYPTION_KEY`. The app needs outbound HTTPS to `script.google.com` and `script.googleusercontent.com`.
 
-```json
-{
-  "items": [{ "id": 1, "sn": "SERIAL0001", "model": "C9300-48P", "loc": "A", "status": "in", "note": "", "updated": "" }],
-  "models": [{ "name": "C9300-48P", "kind": "Switch" }],
-  "locations": [{ "key": "A", "name": "Rack A" }]
-}
-```
+Every signed-in user can search, filter and export the stock and read its history. Administrators can also add, move, edit, take out and return units, undo a change and manage locations. Each change is written to the sheet at once and recorded in Netroku's history. A repeated or similar serial number gives a warning and is still saved. **Photo of label** reads the barcode in the browser, then the printed text. Text recognition downloads its files from `cdn.jsdelivr.net` once. Only when both find no serial number is the photo sent through the source to the AI service configured there.
 
-Use a `status` of `out` for units that left the warehouse. Results are cached for five minutes. Give Netroku a read-only token if the source supports one.
+The web app accepts `POST {"app": "netroku", "token", "fn", "args", "who"}` and must run as its owner with access for anyone, because the token protects it:
+
+| `fn`       | Purpose                                                                                |
+| ---------- | -------------------------------------------------------------------------------------- |
+| `pair`     | Store the token if none is stored yet. Refuse any other token afterwards               |
+| `unpair`   | Forget the token                                                                       |
+| `api_load` | Return items, models, locations and recent changes                                     |
+| `api_act`  | Apply one change: `add`, `out`, `move`, `return`, `edit`, `undo`, `addloc` or `delloc` |
+| `api_ocr`  | Read serial numbers from a photo                                                       |
+
+The first server to pair is accepted, so treat the URL as a secret until Netroku is connected. **Disconnect** releases the token. If the source could not be reached, its owner must remove the token there before Netroku can connect again. The page reads the source every time it opens and shows an error instead of old stock when the source does not answer.
 
 ## Branch Configuration Generator
 

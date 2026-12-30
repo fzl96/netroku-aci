@@ -1,11 +1,12 @@
 export const STOCK_VIEWS = {
-  in: 'In stock',
-  duplicate: 'Duplicate serials',
+  rack: 'Rack',
+  table: 'Table',
   out: 'Taken out',
+  history: 'History',
 } as const
 export type StockView = keyof typeof STOCK_VIEWS
 
-export type WarehouseParams = { query: string; location: string; show: StockView; page: number }
+export type WarehouseParams = { view: StockView; query: string }
 
 type RawParam = string | string[] | undefined
 
@@ -14,27 +15,20 @@ function first(value: RawParam): string {
 }
 
 export function parseWarehouseParams(input: {
+  view?: RawParam
   query?: RawParam
-  location?: RawParam
-  show?: RawParam
-  page?: RawParam
 }): WarehouseParams {
-  const show = first(input.show)
-  const page = Number(first(input.page))
+  const view = first(input.view)
   return {
+    view: Object.hasOwn(STOCK_VIEWS, view) ? (view as StockView) : 'rack',
     query: first(input.query),
-    location: first(input.location),
-    show: Object.hasOwn(STOCK_VIEWS, show) ? (show as StockView) : 'in',
-    page: Number.isInteger(page) && page > 1 && page < 10_000 ? page : 1,
   }
 }
 
-export function buildWarehouseUrl(params: Partial<WarehouseParams>): string {
+export function buildWarehouseUrl({ view, query }: Partial<WarehouseParams>): string {
   const search = new URLSearchParams()
-  if (params.query) search.set('query', params.query)
-  if (params.location) search.set('location', params.location)
-  if (params.show && params.show !== 'in') search.set('show', params.show)
-  if (params.page && params.page > 1) search.set('page', String(params.page))
+  if (view && view !== 'rack') search.set('view', view)
+  if (query) search.set('query', query)
   const value = search.toString()
   return `/inventory/warehouse${value ? `?${value}` : ''}`
 }
