@@ -21,6 +21,15 @@ describe('BD inventory parameters', () => {
       }).filters?.selected,
     ).toBe(params.selected)
   })
+  it('keeps the resolved DN out of record links and clears the ID on deselection', () => {
+    const params = parseBdPageParams({
+      apic: 'a',
+      recordId: 'bd',
+      selected: 'uni/tn-common/BD-web',
+    })
+    expect(buildBdPageUrl(params)).toBe('/bds?apic=a&recordId=bd')
+    expect(buildBdPageUrl({ ...params, selected: undefined })).toBe('/bds?apic=a')
+  })
   it('round trips host, search, filters and pagination', () => {
     const params = parseBdPageParams({
       apic: 'h1',

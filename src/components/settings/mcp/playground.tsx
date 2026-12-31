@@ -129,7 +129,11 @@ export function Playground({ data }: { data: Data }) {
                   <textarea
                     {...props}
                     className={INPUT_CLS + ' font-mono'}
-                    placeholder='{"and":[{"field":"node","operator":"eq","value":"101"}]}'
+                    placeholder={
+                      tool.includes('inventory') || tool.includes('bd') || tool.includes('epg')
+                        ? '{"and":[{"field":"name","operator":"contains","value":"prod"}]}'
+                        : '{"and":[{"field":"node","operator":"eq","value":"101"}]}'
+                    }
                   />
                 ) : (
                   <input
@@ -190,7 +194,13 @@ export function Playground({ data }: { data: Data }) {
                   {Object.entries(r).map(([k, v]) => (
                     <div className="break-all" key={k}>
                       <dt className="text-xs text-subtle">{k}</dt>
-                      <dd>{String(v ?? '—')}</dd>
+                      <dd>
+                        {typeof v === 'object' && v !== null ? (
+                          <Code text={pretty(v)} />
+                        ) : (
+                          String(v ?? '—')
+                        )}
+                      </dd>
                     </div>
                   ))}
                 </dl>

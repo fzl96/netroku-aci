@@ -27,6 +27,7 @@ function predicate(a: Input) {
     or = a.filters?.or ?? []
   const clauses = and.map(condition)
   if (or.length) clauses.push(sql`(${join(or.map(condition), ' OR ')})`)
+  if (a.epgId) clauses.push(sql`"epgId"=${a.epgId}`)
   if (a.id) clauses.push(sql`id=${a.id}`)
   if (a.mac) clauses.push(condition({ field: 'mac', operator: 'eq', value: a.mac }))
   if (a.vlan) clauses.push(condition({ field: 'vlan', operator: 'eq', value: a.vlan }))
@@ -47,8 +48,9 @@ export function buildQuery(tool: Tool, a: Input, limit: number) {
   const explicit = [...(a.filters?.and ?? []), ...(a.filters?.or ?? [])].some(
     (r) => r.field === 'status',
   )
-  const mode =
+  const requestedMode =
     history || a.id ? 'all' : (a.status ?? (explicit ? 'all' : stats ? 'active' : 'auto'))
+  const mode = a.epgId && requestedMode === 'auto' ? 'active' : requestedMode
   const group =
     a.groupBy === 'vlan'
       ? raw("regexp_replace(lower(vlan),'^vlan-','')")
@@ -69,10 +71,11 @@ export function buildQuery(tool: Tool, a: Input, limit: number) {
  FROM legacy_device d LEFT JOIN legacy_collection_settings s ON s.id=1
  ), selected AS (SELECT *,CASE WHEN enabled IS NOT TRUE OR synced IS NULL THEN 'unknown'
  WHEN synced < (now() AT TIME ZONE 'UTC') - minutes * interval '2 minutes' THEN 'stale' ELSE 'fresh' END AS freshness
- FROM sources WHERE ${a.source && a.source !== 'all' ? sql`source=${a.source}` : raw('true')}),
+ FROM sources WHERE ${a.source && a.source !== 'all' ? sql`source=${a.source}` : raw('true')}
+ ${a.epgId ? sql`AND source='aci' AND sid=(SELECT "apicHostId" FROM epg_snapshot WHERE id=${a.epgId})` : Prisma.empty}),
  records AS (
- SELECT 'aci' AS source,"apicHostId" AS sid,id,mac,ip,vlan,node,interface,"epgDescr" AS epg,dn,null::text AS "vlanName",null::text AS "learningType","isActive","firstSeenAt","lastSeenAt","clearedAt" FROM endpoint
- UNION ALL SELECT 'legacy',"deviceId",id,mac,ip,vlan,null,interface,null,null,"vlanName","learningType","isActive","firstSeenAt","lastSeenAt","clearedAt" FROM legacy_endpoint
+ SELECT 'aci' AS source,"apicHostId" AS sid,id,mac,ip,vlan,node,interface,"epgDescr" AS epg,"epgId",dn,null::text AS "vlanName",null::text AS "learningType","isActive","firstSeenAt","lastSeenAt","clearedAt" FROM endpoint
+ UNION ALL SELECT 'legacy',"deviceId",id,mac,ip,vlan,null,interface,null,null,null,"vlanName","learningType","isActive","firstSeenAt","lastSeenAt","clearedAt" FROM legacy_endpoint
  ), candidates AS (SELECT *,CASE WHEN "isActive" THEN 'active' ELSE 'historical' END AS status FROM records JOIN selected USING(source,sid)),
  matches AS (SELECT * FROM candidates WHERE ${predicate(a)}),
  hits AS (SELECT * FROM matches WHERE ${mode === 'all' ? raw('true') : mode === 'auto' ? raw('"isActive" OR NOT EXISTS (SELECT 1 FROM matches WHERE "isActive")') : sql`status=${mode}`}),
@@ -84,9 +87,13 @@ export function buildQuery(tool: Tool, a: Input, limit: number) {
        )
  }),
  page AS (SELECT * FROM results ORDER BY ${order} LIMIT ${limit} OFFSET ${a.offset ?? 0}),
- relevant AS (SELECT * FROM selected s WHERE EXISTS (
+ relevant AS (SELECT * FROM selected s ${
+   a.epgId
+     ? Prisma.empty
+     : sql`WHERE EXISTS (
  SELECT 1 FROM ${stats ? raw('hits') : raw('page')} h WHERE h.source=s.source AND h.sid=s.sid
- ))
+ )`
+ })
  SELECT (SELECT count(*)::int FROM results) AS total,
  (SELECT jsonb_agg(page) FROM page) AS rows,
  (SELECT jsonb_agg(jsonb_build_object('source',source,'device',device,'lastSync',synced,'freshness',freshness)) FROM relevant) AS sync,

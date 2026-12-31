@@ -40,6 +40,7 @@ export function EpgResults({
   return (
     <section className="space-y-3">
       <SearchSelection found={results.rows.length > 0} />
+      <SearchSelection param="recordId" found={results.rows.length > 0} />
       {results.rows.length === 0 ? (
         <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
           <div className="px-4 py-14 text-center">

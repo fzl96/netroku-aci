@@ -11,7 +11,12 @@ export type BdFilters = {
   vrf?: string[]
   routing?: 'yes' | 'no'
 }
-export type BdPageParams = BdFilters & { hostId: string; page: number; pageSize: BdPageSize }
+export type BdPageParams = BdFilters & {
+  recordId?: string
+  hostId: string
+  page: number
+  pageSize: BdPageSize
+}
 const first = (v: RawValue) => (Array.isArray(v) ? v[0] : v)?.trim() ?? ''
 const list = (v: RawValue) =>
   [
@@ -29,6 +34,7 @@ export function parseBdPageParams(raw: RawBdParams): BdPageParams {
   const routing = first(raw.routing)
   return {
     hostId: first(raw.apic),
+    ...(first(raw.recordId) ? { recordId: first(raw.recordId) } : {}),
     ...(first(raw.selected) ? { selected: first(raw.selected).slice(0, 1024) } : {}),
     query: first(raw.query),
     tenant: list(raw.tenant),
@@ -46,7 +52,8 @@ export function parseBdPageParams(raw: RawBdParams): BdPageParams {
 export function buildBdPageUrl(params: BdPageParams): string {
   const search = new URLSearchParams()
   if (params.hostId) search.set('apic', params.hostId)
-  if (params.selected) search.set('selected', params.selected)
+  if (params.selected && params.recordId) search.set('recordId', params.recordId)
+  else if (params.selected) search.set('selected', params.selected)
   if (params.query?.trim()) search.set('query', params.query.trim())
   if (params.tenant?.length) search.set('tenant', params.tenant.join(','))
   if (params.vrf?.length) search.set('vrf', params.vrf.join(','))

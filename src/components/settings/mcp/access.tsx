@@ -149,6 +149,10 @@ export function Access({ data, save }: { data: Data; save: Save }) {
         />
         <fieldset>
           <legend className="mb-3 font-semibold">Allowed tools</legend>
+          <p className="mb-3 text-xs text-subtle">
+            Inventory tools expose management IPs, serial numbers and asset tags. Each grant covers
+            all matching records.
+          </p>
           <div className={grid}>
             {tools.map((name) => (
               <label className="flex items-center gap-2 font-mono text-xs" key={name}>

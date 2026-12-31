@@ -1,7 +1,9 @@
 import { Prisma, type McpSettings, type McpToken } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { schemas, toolName } from './catalog'
-import { buildQuery } from './query'
+import { queryFor } from './object-query'
+import { inventoryLog, present, type Result } from './presentation'
+import type { ObjectInput } from './objects'
 import { live } from './security'
 
 export const settings = () =>
@@ -14,14 +16,6 @@ export async function cleanup() {
     })
 }
 export type Context = { config: McpSettings; token: McpToken; ip: string | null; actor?: string }
-type Row = { source: string; sid: string; mac: string; status: string; count?: number }
-type Result = {
-  rows: Row[] | null
-  total: number
-  uncertainSources: number
-  fallback: boolean
-  sync: { freshness: string }[] | null
-}
 export async function invoke(ctx: Context, name: string, input: unknown) {
   const { config, token, ip, actor } = ctx
   const start = Date.now()
@@ -41,7 +35,10 @@ export async function invoke(ctx: Context, name: string, input: unknown) {
       }
     }
     const args = parsed.data
-    params = args
+    params =
+      name === 'search_inventory_devices' || name === 'get_inventory_device_details'
+        ? inventoryLog(args as ObjectInput)
+        : args
     const limit = Math.min(
       'limit' in args ? (args.limit ?? config.pageSize) : config.pageSize,
       config.maxPage,
@@ -51,41 +48,14 @@ export async function invoke(ctx: Context, name: string, input: unknown) {
     const [result] = await prisma.$transaction(
       async (tx) => {
         await tx.$queryRaw`SELECT set_config('statement_timeout',${String(config.timeout * 1000)},true)`
-        return tx.$queryRaw<Result[]>(buildQuery(tool.data, args, limit))
+        return tx.$queryRaw<Result[]>(queryFor(tool.data, args, limit))
       },
       { timeout: config.timeout * 1000 + 1000 },
     )
-    const rows = (result.rows ?? []).map((row) => {
-      if (!row.sid) return row
-      const { sid, ...fields } = row
-      if (!token.links) return fields
-      const aci = row.source === 'aci'
-      const search = new URLSearchParams({
-        [aci ? 'apic' : 'device']: sid,
-        mac: row.mac,
-        status: row.status === 'active' ? 'active' : aci ? 'active,historical' : 'all',
-      })
-      const href = (aci ? '/endpoints' : '/legacy/endpoints') + '?' + search
-      return {
-        ...fields,
-        link: process.env.BETTER_AUTH_URL ? new URL(href, process.env.BETTER_AUTH_URL).href : href,
-      }
-    })
+    const response = present(tool.data, result, token.links, offset)
     count = result.total
     outcome = 'ok'
-    return {
-      ...result,
-      rows,
-      nextOffset: offset + rows.length < result.total ? offset + rows.length : null,
-      warning:
-        result.uncertainSources > 0
-          ? 'Some sources are stale or have unknown freshness. Check sync before drawing conclusions.'
-          : undefined,
-      history:
-        name === 'get_endpoint_history'
-          ? 'Recorded placements in UTC. Changes between snapshots are inferred.'
-          : undefined,
-    }
+    return response
   } catch {
     return { error: 'Query failed or timed out' }
   } finally {

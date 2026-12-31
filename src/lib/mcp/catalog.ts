@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { objectDescriptions, objectSchemas, page, text } from './objects'
 
 export const descriptions = {
   search_endpoints:
@@ -11,16 +12,11 @@ export const descriptions = {
   list_interface_endpoints:
     'List endpoints on an exact interface. Use a device or node filter to narrow the location.',
   list_vlan_endpoints: 'List placements on an exact VLAN across one or both sources.',
+  ...objectDescriptions,
 }
 export type Tool = keyof typeof descriptions
 export const tools = Object.keys(descriptions) as Tool[]
 export const toolName = z.enum(tools)
-const text = z
-  .string()
-  .trim()
-  .min(1)
-  .max(200)
-  .regex(/^[^\x00]*$/)
 const vlan = z.union([z.number().int().min(1).max(4094), text])
 const rule = z.discriminatedUnion('field', [
   z.strictObject({
@@ -55,10 +51,6 @@ const rule = z.discriminatedUnion('field', [
   }),
 ])
 const source = z.enum(['aci', 'legacy'])
-const page = {
-  limit: z.number().int().positive().max(50).optional(),
-  offset: z.number().int().min(0).max(10000000).optional(),
-}
 const base = {
   ...page,
   source: z.enum(['aci', 'legacy', 'all']).optional(),
@@ -66,14 +58,22 @@ const base = {
   status: z
     .enum(['active', 'historical', 'all', 'auto'])
     .optional()
-    .describe('auto prefers active, falls back to historical. Statistics default to active.'),
+    .describe(
+      'auto prefers active and falls back to historical unless epgId is supplied. Statistics default to active.',
+    ),
   filters: z
     .strictObject({ and: z.array(rule).max(12).optional(), or: z.array(rule).max(12).optional() })
     .optional()
     .describe('All AND conditions and at least one supplied OR condition'),
 }
+const exactEpg = {
+  epgId: text
+    .optional()
+    .describe('Exact ACI EPG record ID. Defaults to active only, request history explicitly.'),
+}
 export const schemas = {
-  search_endpoints: z.strictObject(base),
+  ...objectSchemas,
+  search_endpoints: z.strictObject({ ...base, ...exactEpg }),
   get_endpoint_details: z.strictObject({ source, id: text }),
   get_endpoint_history: z.strictObject({
     ...page,
@@ -82,6 +82,7 @@ export const schemas = {
   }),
   get_endpoint_stats: z.strictObject({
     ...base,
+    ...exactEpg,
     groupBy: z.enum(['source', 'device', 'node', 'interface', 'epg', 'vlan', 'status']).optional(),
     countBy: z.enum(['uniqueMacs', 'placements']).optional(),
   }),
@@ -114,7 +115,7 @@ export const configSchema = z
 export const tokenSchema = z.strictObject({
   ...limits,
   name: text.max(80),
-  tools: z.array(toolName).min(1).max(6),
+  tools: z.array(toolName).min(1).max(tools.length),
   networks: z.array(text).max(64),
   links: z.boolean(),
   expiresAt: z.iso.datetime().nullable(),

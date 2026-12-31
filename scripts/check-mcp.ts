@@ -1,3 +1,4 @@
+import { checkObjects } from './check-mcp-objects'
 import assert from 'node:assert/strict'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
@@ -20,7 +21,7 @@ await settings()
 await db.mcpSettings.update({ where: { id: 1 }, data: { enabled: true } })
 assert.equal((await POST(request())).status, 401)
 const token = await db.mcpToken.create({
-  data: { name: 'test', digest: digest(secret), tools, networks: [], rpm: 60, concurrency: 5 },
+  data: { name: 'test', digest: digest(secret), tools, networks: [], rpm: 150, concurrency: 5 },
 })
 await db.apicHost.create({
   data: {
@@ -82,10 +83,10 @@ await client.connect(
     fetch: async (input, init) => POST(new Request(input, init)),
   }),
 )
-assert.equal((await client.listTools()).tools.length, 6)
+assert.equal((await client.listTools()).tools.length, 13)
 async function call(name: string, args = {}) {
   const r = await client.callTool({ name, arguments: args })
-  assert.ok(!r.isError, JSON.stringify(r))
+  assert.ok(!r.isError, name + ' ' + JSON.stringify(r))
   return JSON.parse(JSON.stringify(r.structuredContent))
 }
 const result = await call('search_endpoints', { query: 'aabb.ccdd.eeff', limit: 1 })
@@ -129,6 +130,20 @@ assert.equal(
 assert.ok(
   (await client.callTool({ name: 'search_endpoints', arguments: { sql: 'anything' } })).isError,
 )
+await checkObjects(call)
+await db.mcpToken.update({
+  where: { id: token.id },
+  data: { tools: ['search_epgs'], links: false },
+})
+assert.deepEqual(
+  (await client.listTools()).tools.map((t) => t.name),
+  ['search_epgs'],
+)
+assert.ok((await client.callTool({ name: 'search_inventory_devices', arguments: {} })).isError)
+assert.doesNotMatch(
+  JSON.stringify(await call('search_epgs', { leaf: 101 })),
+  /managementIp|serialNumber|"link"/,
+)
 await db.mcpToken.update({ where: { id: token.id }, data: { tools: ['get_endpoint_stats'] } })
 assert.equal((await client.listTools()).tools.length, 1)
 assert.ok((await client.callTool({ name: 'search_endpoints', arguments: {} })).isError)
@@ -144,17 +159,36 @@ console.log('MCP integration passed')
 // Exercise admin actions against the same isolated database, substituting only the session boundary.
 const { mock } = await import('bun:test')
 let admin = false
+mock.module('server-only', () => ({}))
 mock.module('@/lib/auth', () => ({
+  requireSession: async () => {
+    if (!admin) throw new Error('Forbidden')
+    return { id: 'fixture-user' }
+  },
   requireAdmin: async () => {
     if (!admin) throw new Error('Forbidden')
     return { id: 'fixture-admin' }
   },
 }))
 const { manage, readPanel, simulate } = await import('../src/lib/mcp/actions')
+const { recordSelection } = await import('../src/lib/apic/record-selection')
+await assert.rejects(recordSelection('bd', { apic: 'a', recordId: 'bd' }), /Forbidden/)
 const options = { filter: '', days: 1, page: 0 }
 await assert.rejects(readPanel(options), /Forbidden/)
 await assert.rejects(manage({}), /Forbidden/)
 admin = true
+assert.equal(
+  (await recordSelection('bd', { apic: 'a', recordId: 'bd' })).selected,
+  'uni/tn-common/BD-Shared',
+)
+assert.equal(
+  (await recordSelection('epg', { apic: 'a', recordId: 'web' })).selected,
+  'uni/tn-Prod/ap-App/epg-Web',
+)
+assert.equal(
+  (await recordSelection('epg', { apic: 'other', recordId: 'web' })).selected,
+  'missing-record',
+)
 const created = await manage({
   action: 'create',
   data: {
