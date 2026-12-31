@@ -271,6 +271,9 @@ export async function reconcileFetchedEndpoints(
       await executeEndpointResyncPlanInTransaction(tx, apicHostId, plan, now)
 
       await reconcileEndpointEpgLinks(tx, apicHostId)
+      await tx.$executeRaw(
+        Prisma.sql`UPDATE apic_host SET "lastEndpointSyncAt" = ${now} WHERE id = ${apicHostId}`,
+      )
 
       const total = await tx.endpoint.count({ where: { apicHostId } })
       return { total }

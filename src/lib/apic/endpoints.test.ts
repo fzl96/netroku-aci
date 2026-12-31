@@ -215,9 +215,9 @@ describe('reconcileFetchedEndpoints', () => {
     }
     const tx = {
       endpoint,
-      $executeRaw: async () => {
+      $executeRaw: async (sql: Prisma.Sql) => {
         expect(inTransaction).toBe(true)
-        calls.push('link-epgs')
+        calls.push(sql.text.includes('lastEndpointSyncAt') ? 'sync-time' : 'link-epgs')
         return 1
       },
       $queryRaw: async () => {
@@ -265,6 +265,7 @@ describe('reconcileFetchedEndpoints', () => {
       'findMany',
       'createMany',
       'link-epgs',
+      'sync-time',
       'count',
       'transaction:end',
     ])

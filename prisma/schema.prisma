@@ -228,6 +228,7 @@ model ApicHost {
   host                String
   createdAt           DateTime            @default(now())
   updatedAt           DateTime            @updatedAt
+  lastEndpointSyncAt  DateTime?
   lastInterfaceSyncAt DateTime?
   lastNodeSyncAt      DateTime?
   lastEpgSyncAt       DateTime?
@@ -828,4 +829,50 @@ model WarehouseSource {
   updatedAt      DateTime  @updatedAt
 
   @@map("warehouse_source")
+}
+
+model McpSettings {
+  id Int @id @default(1)
+  enabled Boolean @default(false)
+  retention Int @default(90)
+  pageSize Int @default(10)
+  maxPage Int @default(50)
+  timeout Int @default(10)
+  rpm Int @default(60)
+  concurrency Int @default(5)
+  @@map("mcp_settings")
+}
+
+model McpToken {
+  id String @id @default(cuid())
+  name String @unique
+  digest String @unique
+  tools String[]
+  networks String[]
+  links Boolean @default(true)
+  rpm Int
+  concurrency Int
+  expiresAt DateTime?
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+  lastUsedAt DateTime?
+  @@map("mcp_token")
+}
+
+model McpEvent {
+  id String @id @default(cuid())
+  at DateTime @default(now())
+  actor String?
+  tokenId String?
+  client String
+  kind String
+  tool String
+  params Json?
+  count Int?
+  duration Int
+  ip String?
+  outcome String
+  @@index([at])
+  @@index([tokenId, at])
+  @@map("mcp_event")
 }

@@ -23,7 +23,7 @@ export function SettingsShell() {
         <div className="flex h-16 items-center justify-between px-8">
           <div>
             <h1 className="font-serif text-[18px] font-semibold text-foreground">Settings</h1>
-            <p className="mt-0.5 text-xs text-subtle">Manage your account password</p>
+            <p className="mt-0.5 text-xs text-subtle">Account preferences and integrations</p>
           </div>
         </div>
       </div>

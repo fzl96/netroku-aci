@@ -2,6 +2,10 @@ import { describe, expect, it } from 'bun:test'
 import { shouldRedirectUnauthenticated } from './proxy'
 
 describe('shouldRedirectUnauthenticated', () => {
+  it('allows only the exact MCP endpoint to handle its own authentication', () => {
+    expect(shouldRedirectUnauthenticated(null, '/api/mcp')).toBe(false)
+    expect(shouldRedirectUnauthenticated(null, '/api/mcp/admin')).toBe(true)
+  })
   it('keeps the root page public', () => {
     expect(shouldRedirectUnauthenticated(null, '/')).toBe(false)
   })
