@@ -1,4 +1,5 @@
 import { migrationStatus } from './migration'
+import { inventoryMatches, updateMatches } from './matching'
 import { prisma } from '@/lib/prisma'
 import { z } from 'zod'
 import { administration, manage } from './admin'
@@ -12,6 +13,7 @@ async function dispatch(req: Request, path: string[], admin: boolean, audit: { t
   if (req.method === 'GET') {
     const params = new URL(req.url).searchParams
     if (area === 'admin' && key === 'migration' && path.length === 2) return migrationStatus()
+    if (area === 'admin' && key === 'matching' && path.length === 2) return inventoryMatches()
     if (area === 'overview' && path.length === 1) return overview()
     if (area === 'runs' && path.length === 1)
       return history(
@@ -43,6 +45,14 @@ async function dispatch(req: Request, path: string[], admin: boolean, audit: { t
           ? [body?.id, body?.capture, body?.schedule, body?.category]
           : [body?.device]
     audit.target = refs.filter((v) => id.safeParse(v).success).join(',')
+    if (area === 'admin' && key === 'matching' && path.length === 2) {
+      const result = await updateMatches(body)
+      audit.target =
+        body.action === 'bulk'
+          ? `Linked ${result.updated} archives`
+          : `${body.id} → ${body.owner ?? 'unlinked'}`
+      return result
+    }
     if (area === 'admin' && path.length === 2) return manage(key, body)
     if (area === 'search' && path.length === 1) return search(body)
     if (area === 'compare' && path.length === 1) return compare(body)

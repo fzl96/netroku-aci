@@ -44,6 +44,17 @@ export BACKUP_IMPORT_URL=https://netroku.example.com
 
 Open **Backups → Administration → Migration**. Check counts, compression, duplicates, throughput, estimated time and device conflicts. The view refreshes every ten seconds. A stale last update can indicate an interrupted process. Verification reads matching files again and checks the decrypted, reconstructed server copies against the original bytes. It reports missing, deleted or changed records as unverified. It does not check source files that no longer exist. Inspect a downloaded file and check database growth before the full run.
 
+## Link imported history to Inventory
+
+As an administrator, open **Backups → Administration → Inventory Matching**. The first scan runs when the tab opens. **Scan for matches** refreshes the preview without changing any links. Each row represents an imported device across all its capture dates.
+
+1. Check **Ready to link**. A case-insensitive hostname and a management IP must match the same Inventory record. The match must point to one owner. A stack member or the stack's observed hostname and IP can identify the parent stack.
+2. Choose **Link all confirmed matches** to link every ready row across all pages, including rows hidden by filters. If matches changed since the preview, scan again. Existing links are preserved.
+3. For **Needs review**, compare the proposed owners. A single matching field, multiple possible owners, conflicting stack records or overlapping archive identities require manual review. For **Unmatched**, search Inventory by device name, IP or serial. Select a device or stack and choose **Save link**.
+4. Open the device in Inventory and choose **Backups** to see linked history. Use **Linked → Edit link** to correct or remove a link. Unlinking leaves the backups intact. A subsequent bulk confirmation can link an eligible device again.
+
+Newly imported device identities link automatically under the same rules as the ready list. Later captures of an existing identity preserve manual changes, including an unlink. If Inventory was populated after the import, scan and confirm the existing records here. There is no need to import the files again. Linking does not start live collection, update compliance, or change retention.
+
 ## Full and incremental imports
 
 ```bash
@@ -58,5 +69,5 @@ The worker count controls parallel file parsing. Uploads are batched by day, sit
 - **Checkpoints** default to `~/.local/state/netroku-import/state.sqlite`. Use `--state` for a different location outside the archive and pass it on subsequent commands. The checkpoint stores paths, file signatures and scope. A file lock prevents overlapping runs. Use distinct `--source` names and state files for different archives. The default source is `linux`.
 - **Retries** check for a server receipt keyed by source, relative path and original SHA-256. Loss of the checkpoint cannot duplicate an acknowledged file. Changed bytes at the same path create another capture. Existing matching command outputs are reused. Deleting a capture in Netroku leaves the receipt in place. A later sync cannot restore it accidentally.
 - **Dates** use file modification time only when its Asia/Jakarta calendar day matches the folder. Otherwise the UI shows the folder date alone. The database uses Jakarta midnight for sorting these records.
-- **Identity** uses the archive source, site, hostname and host IP. Overlapping names or addresses at a site are flagged and kept separate. The importer creates no SSH credentials, schedules or inventory links. Standard APIC filenames use the prefix before `-ce2_DailyAutoBackup-` as the device name.
+- **Identity** uses the archive source, site, hostname and host IP. Overlapping names or addresses at a site are flagged and kept separate. The importer creates no SSH credentials or schedules. Standard APIC filenames use the prefix before `-ce2_DailyAutoBackup-` as the device name.
 - **Storage** counts in the dashboard cover command and snapshot content. Budget separately for indexes, searchable text, metadata, database logs and free disk space. Preserve the original archive independently.

@@ -1,6 +1,7 @@
 'use client'
 import { useState, type ReactNode } from 'react'
 import { Migration } from './migration'
+import { Matching } from './matching'
 import { Button } from '@/components/ui/button'
 import type { administration } from '@/lib/backups/admin'
 import { INPUT_CLS, SELECT_CLS } from '@/lib/ui-classes'
@@ -25,7 +26,15 @@ function clock(minute: number) {
   return [Math.floor(minute / 60), minute % 60].map((v) => String(v).padStart(2, '0')).join(':')
 }
 const form = 'grid gap-4 rounded-xl border border-border bg-card p-4 sm:grid-cols-2 lg:grid-cols-3'
-const sections = ['Devices', 'Profiles', 'Schedules', 'Retention', 'Migration', 'Operations']
+const sections = [
+  'Devices',
+  'Profiles',
+  'Schedules',
+  'Retention',
+  'Migration',
+  'Inventory Matching',
+  'Operations',
+]
 export function Admin() {
   const [tab, select] = useState('Devices')
   const [key, edit] = useState('')
@@ -68,6 +77,8 @@ export function Admin() {
       </div>
       {tab === 'Migration' ? (
         <Migration />
+      ) : tab === 'Inventory Matching' ? (
+        <Matching />
       ) : (
         <Load<Settings> path="admin" key={revision}>
           {(data) => {

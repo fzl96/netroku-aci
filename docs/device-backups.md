@@ -15,6 +15,7 @@ For a host installation, run `bun run prisma:deploy` and the app with the same e
 
 ## Read and manage history
 
+- To [link imported history to Inventory](backup-import.md#link-imported-history-to-inventory), use **Administration → Inventory Matching**. **Administration → Devices** manages live collection targets.
 - **Devices** shows the latest attempt and configuration change times. Latest state can combine multiple captures. History preserves each profile version and collection time.
 - Open a command and choose **Use as comparison base**. Open a second result on the same device and select **Normalized diff** or **Raw diff**. Profiles support extra literal line prefixes to ignore. Save a new version and select it on a schedule to use it.
 - Search supports literal configuration text. Operational search requires an exact command and time interval. Use **Search next batch** to continue scanning.
@@ -33,6 +34,7 @@ The external script does not protect this feature's database history, schedules,
 ## Verification
 
 - Run `python -m pytest -q automation/test_import_backups.py` to check local archive parsing. With the same disposable database setup described below, run `bun test tests/integration/archive-import.test.ts` separately. Set `IMPORT_PYTHON` to the interpreter with the import dependencies installed.
+- Run `bun test tests/integration/backup-matching.test.ts` with the disposable database to check automatic, bulk and manual Inventory links.
 
 - `bun test src/lib/backups/storage.test.ts src/proxy.test.ts src/lib/navigation-scope.test.ts`
 - `python -m pytest -q automation/test_backup_worker.py` with pytest and the worker dependencies installed.

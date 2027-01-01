@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client'
 import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { assemble } from './ingest'
+import { linkNewArchives } from './matching'
 import {
   category,
   check,
@@ -117,7 +118,7 @@ async function identity(tx: Tx, source: string, f: FileInput) {
  AND EXISTS(SELECT FROM backups.device other WHERE other.id<>${device} AND other.site=${f.site}
  AND (lower(other.name)=lower(${f.name}) OR other.ip=${f.ip}::inet))`
   }
-  return { device, platform }
+  return { device, platform, created }
 }
 
 async function saveFile(
@@ -135,7 +136,7 @@ async function saveFile(
     return b
   })
   check(fingerprint(assemble(f.frame, bytes)) === f.digest, 'File checksum mismatch', 422)
-  const { device, platform } = await identity(tx, source, f)
+  const { device, platform, created } = await identity(tx, source, f)
   const collected = new Date(f.collected ?? f.day + 'T00:00:00+07:00')
   const capture = randomUUID()
   const frame = await seal(Buffer.from(JSON.stringify(f.frame)), 'frame:' + capture)
@@ -175,7 +176,7 @@ async function saveFile(
   for (const [hash, body] of docs)
     await tx.$executeRaw`INSERT INTO backups.document VALUES(${hash},${body}) ON CONFLICT DO NOTHING`
   await tx.$executeRaw`INSERT INTO backups.import_receipt(source_key,capture,job) VALUES(${key},${capture},${job})`
-  return true
+  return created ? device : null
 }
 
 export async function importFiles(input: unknown) {
@@ -248,10 +249,14 @@ export async function importFiles(input: unknown) {
           >`INSERT INTO backups.content(hash,size,payload)
  VALUES ${Prisma.join(values.slice(i, i + 2000))} ON CONFLICT DO NOTHING RETURNING size,octet_length(payload) stored`),
         )
-      let imported = 0
-      for (const f of pending) if (await saveFile(tx, job, source, f, parts)) imported++
+      const created: string[] = []
+      for (const f of pending) {
+        const device = await saveFile(tx, job, source, f, parts)
+        if (device) created.push(device)
+      }
+      await linkNewArchives(tx, created)
       return {
-        imported,
+        imported: pending.length,
         stored: added.reduce((v, b) => v + b.stored, 0),
         unique: added.reduce((v, b) => v + b.size, 0),
       }
