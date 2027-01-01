@@ -4,6 +4,7 @@ import os
 from datetime import datetime
 from pathlib import Path
 
+import import_backups
 import pytest
 from import_backups import ZONE, parse, paths, process
 
@@ -57,6 +58,52 @@ def test_filters_and_links(tmp_path):
     assert list(paths(tmp_path)) == [path]
     assert not list(paths(tmp_path, site="other"))
     assert not list(paths(tmp_path, day="2026-07-28"))
+
+
+def test_site_exclusions_across_days_and_checkpoints(tmp_path, monkeypatch, capsys):
+    root = tmp_path / "archive"
+    state = tmp_path / "state.sqlite"
+    sample = fixture(root)
+    for day in ("2026-07-27", "2026-07-28"):
+        for name in ("BRANCH", "BSI_BRANCH", "APIC"):
+            site = root / f"{day}_BACKUP-CONFIG" / name
+            site.mkdir(parents=True)
+            (site / "lab.txt").write_bytes(sample.read_bytes())
+
+    class Client:
+        def __init__(self, *args):
+            pass
+
+        def post(self, action, body):
+            if action == "missing":
+                return {"done": [], "known": []}
+            if action == "files":
+                assert all(f["site"] in {"DCI", "BSI_BRANCH"} for f in body["files"])
+                return {"imported": len(body["files"]), "stored": 0, "unique": 0}
+            if action == "verify":
+                return {"verified": body["keys"]}
+            assert action == "progress"
+
+    def run(*args):
+        monkeypatch.setattr(
+            "sys.argv", ["import_backups.py", *args, "--state", str(state)]
+        )
+        assert import_backups.main() == 0
+        return json.loads(capsys.readouterr().out.splitlines()[-1])
+
+    monkeypatch.setattr(import_backups, "Client", Client)
+    monkeypatch.setattr(os, "umask", lambda mask: None)
+    exclusions = ["--exclude-site", "BRANCH", "--exclude-site", "APIC"]
+    assert run("scan", str(root), *exclusions)["files"] == 3
+    assert run("import", str(root), *exclusions, "--dry-run")["cli"] == 3
+    assert not state.exists()
+    assert (
+        run("import", str(root), "--date", "2026-07-27", *exclusions)["imported"] == 2
+    )
+    assert run("resume")["skipped"] == 2
+    assert run("verify")["verified"] == 2
+    assert run("verify", "--exclude-site", "BSI_BRANCH")["verified"] == 1
+    assert run("scan", str(root))["files"] == 7
 
 
 def test_unrecognized_file_not_promoted_to_backup(tmp_path):

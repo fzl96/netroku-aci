@@ -29,7 +29,7 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def paths(root, day=None, site=None):
+def paths(root, day=None, site=None, exclude_sites=()):
     for folder in sorted(root.iterdir()):
         match = DAY.fullmatch(folder.name)
         if (
@@ -43,6 +43,7 @@ def paths(root, day=None, site=None):
         for group in sorted(folder.iterdir()):
             if (
                 (site and group.name != site)
+                or group.name in exclude_sites
                 or group.is_symlink()
                 or not group.is_dir()
             ):
@@ -338,9 +339,11 @@ def transfer(client, db, job, source, entries, stats, mode):
             print(entries[0][1][1]["path"], exc, file=sys.stderr)
 
 
-def process(root, source, day, site, workers, mode, client=None, db=None):
+def process(
+    root, source, day, site, workers, mode, client=None, db=None, exclude_sites=()
+):
     job = uuid.uuid4().hex
-    total = sum(1 for _ in paths(root, day, site))
+    total = sum(1 for _ in paths(root, day, site, exclude_sites))
     if not total:
         raise ValueError("No matching files under YYYY-MM-DD_BACKUP-CONFIG/<site>/")
     stats = {
@@ -377,7 +380,7 @@ def process(root, source, day, site, workers, mode, client=None, db=None):
     progress("running")
     try:
         with ThreadPoolExecutor(workers) as pool:
-            for group in batches(paths(root, day, site)):
+            for group in batches(paths(root, day, site, exclude_sites)):
                 current = group[0][0]
                 pending = []
                 for path, st in group:
@@ -426,6 +429,13 @@ def main():
     parser.add_argument("root", type=Path, nargs="?")
     parser.add_argument("--date", type=lambda s: date.fromisoformat(s).isoformat())
     parser.add_argument("--site")
+    parser.add_argument(
+        "--exclude-site",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="Skip this exact, case-sensitive site directory on each selected day. Repeat for multiple sites.",
+    )
     parser.add_argument("--workers", default=4, type=int, choices=range(1, 33))
     parser.add_argument("--source", default="linux")
     parser.add_argument(
@@ -443,6 +453,9 @@ def main():
     args = parser.parse_args()
     if args.dry_run and args.mode != "import":
         parser.error("--dry-run is only valid with import")
+    excluded = set(args.exclude_site)
+    if any(not name or "/" in name or name in {".", ".."} for name in excluded):
+        parser.error("--exclude-site expects a directory name without a path")
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", args.source):
         parser.error("Invalid source name")
     root = args.root.resolve() if args.root else None
@@ -451,7 +464,7 @@ def main():
     if args.mode == "scan":
         groups = Counter()
         total = 0
-        for path in paths(root, args.date, args.site):
+        for path in paths(root, args.date, args.site, excluded):
             groups[path.suffix] += 1
             total += path.stat().st_size
         print(
@@ -459,7 +472,15 @@ def main():
         )
         return int(not groups)
     if args.dry_run:
-        return process(root, args.source, args.date, args.site, args.workers, "dry-run")
+        return process(
+            root,
+            args.source,
+            args.date,
+            args.site,
+            args.workers,
+            "dry-run",
+            exclude_sites=excluded,
+        )
     os.umask(0o077)
     endpoint = os.getenv("BACKUP_IMPORT_URL", "").rstrip("/")
     if args.mbps < 0:
@@ -483,6 +504,7 @@ def main():
                 parser.error("No import to resume or verify")
             root = Path(previous["root"])
             args.source = previous["source"]
+            excluded.update(previous.get("exclude_sites", []))
             if not args.date and not args.site:
                 args.date = previous["day"]
                 args.site = previous["site"]
@@ -492,6 +514,7 @@ def main():
             "source": args.source,
             "day": args.date,
             "site": args.site,
+            "exclude_sites": sorted(excluded),
         }
         if previous and any(
             previous[k] != opts[k] for k in ("root", "endpoint", "source")
@@ -513,6 +536,7 @@ def main():
             "verify" if args.mode == "verify" else "import",
             client,
             db,
+            exclude_sites=excluded,
         )
 
 

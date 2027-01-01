@@ -16,6 +16,17 @@ root=/path/to/results/backup
 
 Both commands are local and read-only. Compare the file count to the expected scope. The scanner visits regular files directly under `YYYY-MM-DD_BACKUP-CONFIG/<site>/`. It skips symbolic links, deeper directories and unrelated folders. A dry run parses each matching file and verifies lossless reconstruction in memory. Unsupported files produce a nonzero exit status and a path on standard error. The summary distinguishes historical failure records (`failure`) from files that could not be processed (`failed`).
 
+### Exclude site directories
+
+Use `--exclude-site` once per directory to skip it under each selected date. Names are exact and case-sensitive. For example, `BRANCH` and `BSI_BRANCH` are separate directories.
+
+```bash
+.venv/bin/python import_backups.py scan "$root" --exclude-site BRANCH
+.venv/bin/python import_backups.py import "$root" --date 2026-12-26 --exclude-site BRANCH --exclude-site BSI_BRANCH --dry-run
+```
+
+Keep the flags when removing `--dry-run` and on every new incremental import. Excluded files do not count toward the total. An import saves its exclusions in the checkpoint for `resume` and `verify` without a root. Those commands also accept additional exclusions. Excluding a site leaves any previously imported history intact.
+
 ## Connect the importer
 
 1. Deploy the updated app and migrations using the existing deployment procedure. Keep the application's encryption key unchanged. Set a new `BACKUP_IMPORT_TOKEN` on the app, for example a value generated with `openssl rand -hex 32`. Use a distinct secret from `BACKUP_WORKER_TOKEN`. An unset import token disables the endpoint.
