@@ -1,3 +1,4 @@
+import { migrationStatus } from './migration'
 import { prisma } from '@/lib/prisma'
 import { z } from 'zod'
 import { administration, manage } from './admin'
@@ -10,6 +11,7 @@ async function dispatch(req: Request, path: string[], admin: boolean, audit: { t
   if (area === 'admin') check(admin, 'Administrator access required', 403)
   if (req.method === 'GET') {
     const params = new URL(req.url).searchParams
+    if (area === 'admin' && key === 'migration' && path.length === 2) return migrationStatus()
     if (area === 'overview' && path.length === 1) return overview()
     if (area === 'runs' && path.length === 1)
       return history(

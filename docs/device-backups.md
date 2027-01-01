@@ -1,6 +1,6 @@
 # Device backups
 
-Open **Backups** in the shared navigation. This feature starts empty. It has its own Python process, PostgreSQL schema, device list and schedules. Automation → Backup Configuration and the external Python script keep their existing behavior. No directory scan or historical import runs.
+Open **Backups** in the shared navigation. This feature starts empty. It has its own Python process, PostgreSQL schema, device list and schedules. Automation → Backup Configuration and the external Python script keep their existing behavior. The [Linux archive importer](backup-import.md) runs only when explicitly invoked.
 
 ## Enable the collector
 
@@ -28,9 +28,11 @@ The worker caches the most recent plan encrypted and can collect while the app i
 
 The transfer limit is 128 MiB per serialized device result, including JSON and base64 overhead. Larger uploads or conflicting receipts are quarantined locally. Check worker logs for the run ID and Operations for queue counts. Preserve the worker volume for investigation. There is no automated quarantine replay. Low free space pauses collection at the default 512 MiB reserve (`BACKUP_MIN_FREE_MB`). Compare limits are 5 million combined characters, 5,000 edits and a 1.5-second calculation budget.
 
-The external script does not protect this feature's database history, schedules, links or audit records. Database disaster recovery, notifications and historical migration are outside this release.
+The external script does not protect this feature's database history, schedules, links or audit records. Database disaster recovery and notifications are outside this release.
 
 ## Verification
+
+- Run `python -m pytest -q automation/test_import_backups.py` to check local archive parsing. With the same disposable database setup described below, run `bun test tests/integration/archive-import.test.ts` separately. Set `IMPORT_PYTHON` to the interpreter with the import dependencies installed.
 
 - `bun test src/lib/backups/storage.test.ts src/proxy.test.ts src/lib/navigation-scope.test.ts`
 - `python -m pytest -q automation/test_backup_worker.py` with pytest and the worker dependencies installed.

@@ -36,6 +36,11 @@ type Capture = z.infer<typeof capture>
 
 export async function register(run: string, bytes: Buffer) {
   const input = registration.parse(JSON.parse(bytes.toString()))
+  check(
+    !input.profile.startsWith('archive-') &&
+      !input.devices.some((d) => d.id.startsWith('archive-')),
+    'Invalid live profile',
+  )
   const hash = fingerprint(JSON.stringify(input))
   check(new Set(input.devices.map((d) => d.id)).size === input.devices.length)
   return prisma.$transaction(async (tx) => {

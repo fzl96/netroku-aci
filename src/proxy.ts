@@ -41,5 +41,9 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/((?!api/auth|api/cron|_next/static|_next/image|favicon.ico|.*\\..*).*)'],
+  // The import handler authenticates its own bearer token and bounds the body.
+  // Proxy buffering truncates large compressed batches before they reach it.
+  matcher: [
+    '/((?!api/auth|api/cron|api/internal/backups/import/files$|_next/static|_next/image|favicon.ico|.*\\..*).*)',
+  ],
 }

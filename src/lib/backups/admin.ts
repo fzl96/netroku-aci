@@ -58,6 +58,7 @@ export async function manage(action: string, input: unknown) {
     check(queued, 'No matching devices or already queued', 409)
   } else if (action === 'device') {
     const d = device.parse(input)
+    check(!d.id?.startsWith('archive-'), 'Historical identities cannot run scheduled collections')
     const key = d.id ?? randomUUID()
     check(!d.stack || !d.asset)
     check(Boolean(d.username) === Boolean(d.password), 'Provide both username and password')
@@ -108,6 +109,7 @@ export async function manage(action: string, input: unknown) {
     await prisma.$executeRaw`INSERT INTO backups.profile SELECT ${randomUUID()},${p.name},coalesce(max(version),0)+1,${p.platform},${p.commands}::text[],${p.exclusions}::text[] FROM backups.profile WHERE name=${p.name}`
   } else if (action === 'schedule') {
     const s = schedule.parse(input)
+    check(!s.profile.startsWith('archive-'), 'Historical profiles cannot be scheduled')
     if (s.enabled) {
       const matches =
         await prisma.$queryRaw`SELECT 1 FROM backups.membership m JOIN backups.device d ON d.id=m.device JOIN backups.profile p ON p.platform=d.platform
@@ -135,7 +137,9 @@ export async function administration() {
       prisma.$queryRaw<
         (Target & { groups: string[] })[]
       >`SELECT d.id,d.name,d.site,host(d.ip) ip,d.platform,d.asset,d.stack,d.serial,array_agg(m.group_name ORDER BY m.group_name) groups FROM backups.device d JOIN backups.membership m ON m.device=d.id GROUP BY d.id ORDER BY d.name`,
-      prisma.$queryRaw<Profile[]>`SELECT * FROM backups.profile ORDER BY name,version DESC`,
+      prisma.$queryRaw<
+        Profile[]
+      >`SELECT * FROM backups.profile WHERE platform<>'archive' ORDER BY name,version DESC`,
       prisma.$queryRaw<Schedule[]>`SELECT * FROM backups.schedule ORDER BY group_name,id`,
       prisma.$queryRaw<
         { category: string; days: number | null }[]

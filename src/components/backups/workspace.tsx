@@ -10,10 +10,12 @@ import { Admin } from './admin'
 import { api, Load, Empty, Status, Table, date, size } from './shared'
 
 type Devices = Awaited<ReturnType<typeof overview>>
-type Selection = Pick<ResultRow, 'capture' | 'ordinal' | 'command' | 'collected'>
+type Selection = Pick<ResultRow, 'capture' | 'ordinal' | 'command' | 'collected' | 'archive_date'>
 type Open = (row: Selection) => void
 const link = 'cursor-pointer font-medium text-primary hover:underline'
-const time = (r: Selection) => r.command + ' · ' + date(r.collected)
+const captured = (row: Pick<Selection, 'archive_date' | 'collected'>) =>
+  row.archive_date ?? date(row.collected)
+const time = (r: Selection) => r.command + ' · ' + captured(r)
 
 export function BackupWorkspace({ admin, owner }: { admin: boolean; owner?: string }) {
   const [tab, select] = useState('Devices')
@@ -135,15 +137,23 @@ export function BackupWorkspace({ admin, owner }: { admin: boolean; owner?: stri
                               <button className={link} onClick={() => go('History', d.id)}>
                                 {d.name}
                               </button>
-                              <div className="mt-1 text-faint">{d.platform.toUpperCase()}</div>
+                              <div className="mt-1 text-faint">
+                                {d.archive
+                                  ? d.platform === 'apic'
+                                    ? 'APIC archive'
+                                    : 'Historical CLI'
+                                  : d.platform.toUpperCase()}
+                              </div>
                             </td>
                             <td>{d.site}</td>
                             <td>
                               <Status value={d.status} />
-                              <div className="mt-1 text-subtle">{date(d.attempt)}</div>
+                              <div className="mt-1 text-subtle">
+                                {d.archive_date ?? date(d.attempt)}
+                              </div>
                             </td>
-                            <td>{date(d.configured)}</td>
-                            <td>{date(d.changed)}</td>
+                            <td>{d.configured_day ?? date(d.configured)}</td>
+                            <td>{d.changed_day ?? date(d.changed)}</td>
                             <td>
                               <Button
                                 variant="outline"
@@ -298,7 +308,7 @@ function Capture({
             {expanded ? '−' : '+'} {c.name}
           </span>{' '}
           · {c.site}
-          <div className="mt-1 text-subtle">{date(c.collected)}</div>
+          <div className="mt-1 text-subtle">{captured(c)}</div>
         </button>
         <span>
           {c.profile} v{c.version}
@@ -336,7 +346,8 @@ function Capture({
       {expanded && (
         <div className="mt-3 space-y-3">
           <p className="text-xs text-subtle">
-            Run {c.run} · {c.run_status}
+            {c.archive_path ?? 'Run ' + c.run} · {c.run_status}
+            {c.archive_date ? ' · Date only' : ''}
           </p>
           {!apic && <Commands path={'captures/' + c.id} open={open} />}
         </div>
@@ -361,7 +372,7 @@ function Commands({ path, open }: { path: string; open: Open }) {
                     {r.command}
                   </button>
                 </td>
-                <td>{date(r.collected)}</td>
+                <td>{captured(r)}</td>
                 <td>
                   {r.expired ? 'Expired' : <Status value={r.status} />}
                   {path.endsWith('/latest') && r.latest_attempt !== r.collected && (

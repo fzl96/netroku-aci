@@ -25,6 +25,8 @@ export type CaptureRow = {
   profile: string
   version: number
   run_status: string
+  archive_path: string | null
+  archive_date: string | null
   partial: boolean
 }
 export type ResultRow = {
@@ -35,12 +37,13 @@ export type ResultRow = {
   status: string
   expired: boolean
   size: number | null
+  archive_date: string | null
   latest_status: string
   latest_attempt: string
   changed: boolean | null
 }
 export type Reference = Pick<ResultRow, 'capture' | 'ordinal'>
-const ref = z.object({ capture: id, ordinal: z.int().min(0).max(199) })
+const ref = z.object({ capture: id, ordinal: z.int().min(0).max(999) })
 
 export async function overview() {
   return prisma.$queryRaw<
@@ -53,24 +56,31 @@ export async function overview() {
       stack: string | null
       status: string | null
       attempt: string | null
+      archive_date: string | null
+      archive: boolean
+      configured_day: string | null
+      changed_day: string | null
       configured: string | null
       changed: string | null
     }[]
   >`
- SELECT d.id,d.name,d.site,d.platform,d.asset,d.stack,a.status,a.collected attempt,history.configured,history.changed
+ SELECT d.id,d.name,d.site,d.platform,d.archive,a.archive_date::text,d.asset,d.stack,a.status,a.collected attempt,history.configured,history.changed,history.configured_day,history.changed_day
  FROM backups.device d LEFT JOIN LATERAL(
- SELECT status,collected FROM backups.capture WHERE device=d.id AND removed IS NULL ORDER BY collected DESC,id DESC LIMIT 1
+ SELECT status,collected,archive_date FROM backups.capture WHERE device=d.id AND removed IS NULL ORDER BY collected DESC,id DESC LIMIT 1
  ) a ON true LEFT JOIN LATERAL(
- SELECT max(collected) configured,max(collected) FILTER(WHERE prev IS NOT NULL AND prev<>normalized) changed FROM (
- SELECT collected,normalized,lag(normalized) OVER(ORDER BY collected,capture,ordinal) prev FROM backups.result
- WHERE device=d.id AND command='show run' AND normalized IS NOT NULL) t
+ SELECT max(collected) configured,max(collected) FILTER(WHERE prev IS NOT NULL AND prev<>normalized) changed,
+ (array_agg(capture_day ORDER BY collected DESC))[1] configured_day,
+ (array_agg(capture_day ORDER BY collected DESC) FILTER(WHERE prev IS NOT NULL AND prev<>normalized))[1] changed_day FROM (
+ SELECT r.collected,c.archive_date::text AS capture_day,normalized,lag(normalized) OVER(ORDER BY r.collected,capture,ordinal) prev FROM backups.result r
+ JOIN backups.capture c ON c.id=r.capture AND c.collected=r.collected
+ WHERE r.device=d.id AND command='show run' AND normalized IS NOT NULL) t
  ) history ON true ORDER BY d.site,d.name`
 }
 
 export async function history(device: string | null, offset: number) {
   return prisma.$queryRaw<
     CaptureRow[]
-  >`SELECT c.id,c.device,c.name,c.site,c.platform,c.collected,c.status,c.run,p.name AS profile,p.version,j.status AS run_status,
+  >`SELECT c.archive_path,c.archive_date::text,c.id,c.device,c.name,c.site,c.platform,c.collected,c.status,c.run,p.name AS profile,p.version,j.status AS run_status,
  EXISTS(SELECT FROM backups.result r WHERE r.capture=c.id AND r.collected=c.collected AND r.removed IS NOT NULL) partial
  FROM backups.capture c JOIN backups.run j ON j.id=c.run JOIN backups.profile p ON p.id=j.profile
  WHERE c.removed IS NULL AND (${device}::text IS NULL OR c.device=${device})
@@ -79,11 +89,11 @@ export async function history(device: string | null, offset: number) {
 
 export async function results(key: string, latest: boolean) {
   return prisma.$queryRaw<ResultRow[]>`WITH ranked AS (
- SELECT r.*,first_value(r.status) OVER recent latest_status,first_value(r.collected) OVER recent latest_attempt,row_number() OVER(PARTITION BY r.command ORDER BY (r.status='success') DESC,r.collected DESC,r.capture DESC,r.ordinal DESC) AS priority
+ SELECT r.*,c.archive_date::text,first_value(r.status) OVER recent latest_status,first_value(r.collected) OVER recent latest_attempt,row_number() OVER(PARTITION BY r.command ORDER BY (r.status='success') DESC,r.collected DESC,r.capture DESC,r.ordinal DESC) AS priority
  FROM backups.result r JOIN backups.capture c ON c.id=r.capture AND c.collected=r.collected
  WHERE c.removed IS NULL AND CASE WHEN ${latest} THEN r.device=${key} ELSE r.capture=${key} END
  WINDOW recent AS (PARTITION BY r.command ORDER BY r.collected DESC,r.capture DESC,r.ordinal DESC))
- SELECT r.capture,r.ordinal,r.command,r.collected,r.status,r.latest_status,r.latest_attempt,r.removed IS NOT NULL expired,b.size,
+ SELECT r.archive_date,r.capture,r.ordinal,r.command,r.collected,r.status,r.latest_status,r.latest_attempt,r.removed IS NOT NULL expired,b.size,
  CASE WHEN r.normalized IS NOT NULL THEN r.normalized <> (SELECT prev.normalized FROM backups.result prev
  WHERE prev.device=r.device AND prev.command=r.command AND prev.normalized IS NOT NULL AND (prev.collected,prev.capture,prev.ordinal)<(r.collected,r.capture,r.ordinal)
  ORDER BY prev.collected DESC,prev.capture DESC,prev.ordinal DESC LIMIT 1) END changed
@@ -164,6 +174,7 @@ const searchInput = z.object({
   offset: z.int().nonnegative().default(0),
 })
 type Hit = {
+  archive_date: string | null
   capture: string
   ordinal: number
   name: string
@@ -188,7 +199,7 @@ export async function search(body: unknown) {
     check(command && start && end && end > start, 'Choose a command and date range')
     const rows = await prisma.$queryRaw<
       (Hit & { size: number })[]
-    >`SELECT r.capture,r.ordinal,c.name,c.site,r.command,r.collected,b.size
+    >`SELECT c.archive_date::text,r.capture,r.ordinal,c.name,c.site,r.command,r.collected,b.size
  FROM backups.result r JOIN backups.capture c ON c.id=r.capture JOIN backups.content b ON b.hash=r.hash
  WHERE r.command=${command} AND c.platform<>'apic' AND r.collected>=${start} AND r.collected<${end}
  AND (${device}::text IS NULL OR c.device=${device}) AND (${site}::text IS NULL OR c.site=${site})
@@ -207,7 +218,7 @@ export async function search(body: unknown) {
   const pattern = '%' + q.replace(/[\\%_]/g, '\\$&') + '%'
   const hits = await prisma.$queryRaw<
     Hit[]
-  >`SELECT r.capture,r.ordinal,c.name,c.site,r.command,r.collected
+  >`SELECT c.archive_date::text,r.capture,r.ordinal,c.name,c.site,r.command,r.collected
  FROM backups.document d JOIN backups.result r ON r.hash=d.hash JOIN backups.capture c ON c.id=r.capture
  WHERE d.body ILIKE ${pattern} AND r.normalized IS NOT NULL AND c.removed IS NULL AND c.platform<>'apic'
  AND (${device}::text IS NULL OR c.device=${device}) AND (${site}::text IS NULL OR c.site=${site})
