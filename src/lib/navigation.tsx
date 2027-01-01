@@ -61,6 +61,11 @@ export const ACI_NAV: NavSection[] = [
         icon: <IconBook size={15} stroke={1.75} />,
       },
       {
+        href: '/backups',
+        label: 'Backups',
+        icon: <IconDatabase size={15} stroke={1.75} />,
+      },
+      {
         href: '/inventory',
         label: 'Inventory',
         icon: <IconBoxSeam size={15} stroke={1.75} />,

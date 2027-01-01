@@ -11,6 +11,7 @@ describe('explicitScopeForPath', () => {
     expect(explicitScopeForPath('/nodes')).toBe('aci')
     expect(explicitScopeForPath('/scheduler')).toBe('aci')
     expect(explicitScopeForPath('/dashboard')).toBeNull()
+    expect(explicitScopeForPath('/backups')).toBeNull()
     expect(explicitScopeForPath('/inventory')).toBeNull()
     expect(explicitScopeForPath('/inventory/devices/abc')).toBeNull()
   })

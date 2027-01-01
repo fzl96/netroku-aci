@@ -2,6 +2,10 @@
 
 A Next.js web app for Cisco ACI monitoring and provisioning, Legacy monitoring, inventory, and scheduled network automation.
 
+## Device backups
+
+The shared **Backups** page provides PostgreSQL-backed command history, search, comparisons and downloads. See the [setup and operations guide](docs/device-backups.md) to enable its optional collector. The existing Automation workflow remains separate.
+
 ## Netroku Automation
 
 The [in-app administrator guide](content/docs/admin/automation.mdx) covers each workflow. A fresh installation starts with an empty template library and history. Supply your own inventories, branch configurations and private Word templates through the UI. The worker generates a generic Word layout when needed and includes [Cascadia Mono](automation/pm/CascadiaMono-OFL.txt) for evidence images.

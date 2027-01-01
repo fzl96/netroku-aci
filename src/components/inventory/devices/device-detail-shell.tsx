@@ -58,7 +58,13 @@ function DeviceDetailHeader({ device }: { device: SafeDeviceDetail }) {
             {device.vendor} {device.model}
           </p>
         </div>
-        <div className="shrink-0 text-xs">
+        <div className="flex shrink-0 items-center gap-3 text-xs">
+          <Link
+            href={`/backups?owner=${encodeURIComponent(device.deviceStackId ?? device.id)}`}
+            className="text-primary hover:underline"
+          >
+            Backups
+          </Link>
           <DeviceStatusBadge status={device.status} />
         </div>
       </div>

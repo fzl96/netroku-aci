@@ -15,6 +15,14 @@ COPY legacy_templates ./legacy_templates
 USER 10001:10001
 CMD ["python", "legacy_worker.py"]
 
+FROM base AS backup-worker
+COPY --from=network-deps /install/ /usr/local/
+COPY backup_worker.py ./
+COPY netroku_cli/backup.py ./netroku_cli/
+RUN install -d -o 10001 -g 10001 /queue
+USER 10001:10001
+CMD ["python","backup_worker.py"]
+
 FROM base AS automation
 # WLC Checklist takes screenshots of controller web pages and pings one client.
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright

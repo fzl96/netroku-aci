@@ -32,6 +32,7 @@ services:
       TRUSTED_ORIGINS: ${TRUSTED_ORIGINS}
       SECURE_COOKIES: ${SECURE_COOKIES:-true}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+      BACKUP_WORKER_TOKEN: ${BACKUP_WORKER_TOKEN:-}
       AUTOMATION_URL: http://automation:8091
       SCHEDULER_TOKEN: ${SCHEDULER_TOKEN}
       LEGACY_INGEST_TOKEN: ${LEGACY_INGEST_TOKEN:-}
@@ -72,6 +73,23 @@ services:
     volumes:
       - netroku-automation:/data
       - ${AUTOMATION_BACKUP_VOLUME:-netroku-backups}:/backups
+
+  backup-worker:
+    profiles: [backups]
+    build:
+      context: ./automation
+      target: backup-worker
+    init: true
+    restart: unless-stopped
+    environment:
+      BACKUP_APP_URL: http://app:3000
+      BACKUP_QUEUE_KEY: ${BACKUP_QUEUE_KEY:-}
+      BACKUP_WORKER_TOKEN: ${BACKUP_WORKER_TOKEN:-}
+    volumes:
+      - netroku-backup-queue:/queue
+    depends_on:
+      app:
+        condition: service_healthy
 
   legacy-worker:
     build:
@@ -123,6 +141,7 @@ services:
       start_period: 10s
 
 volumes:
+  netroku-backup-queue:
   netroku-pgdata:
   netroku-automation:
   netroku-backups:

@@ -3,8 +3,8 @@ import { headers } from 'next/headers'
 import { auth } from '@/lib/auth'
 
 const AUTH_PAGES = ['/signin']
-// Legacy machine routes authenticate with their own bearer tokens.
-const PUBLIC_PREFIXES = ['/docs', '/api/ingest/legacy']
+// Machine routes authenticate with their own bearer tokens.
+const PUBLIC_PREFIXES = ['/docs', '/api/ingest/legacy', '/api/internal/backups']
 // Docs are public, and their Cmd/Ctrl+K search calls /api/search — keep it reachable without a session.
 const PUBLIC_PAGES = ['/api/mcp', '/', '/api/search', '/api/internal/legacy-collection']
 

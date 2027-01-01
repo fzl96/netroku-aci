@@ -7,6 +7,7 @@ export const scopeNames = { aci: 'ACI', legacy: 'Legacy', automation: 'Automatio
 const SHARED_PREFIXES = [
   '/',
   '/dashboard',
+  '/backups',
   '/docs',
   '/history',
   '/inventory',

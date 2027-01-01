@@ -30,6 +30,13 @@ describe('shouldRedirectUnauthenticated', () => {
     expect(shouldRedirectUnauthenticated(null, '/docs-internal')).toBe(true)
   })
 
+  it('lets only the internal backups prefix authenticate its worker', () => {
+    expect(shouldRedirectUnauthenticated(null, '/api/internal/backups/plan')).toBe(false)
+    expect(shouldRedirectUnauthenticated(null, '/api/internal/backups-other')).toBe(true)
+    expect(shouldRedirectUnauthenticated(null, '/api/backups/overview')).toBe(true)
+    expect(shouldRedirectUnauthenticated(null, '/backups')).toBe(true)
+  })
+
   it('lets legacy ingestion routes enforce their bearer token', () => {
     expect(shouldRedirectUnauthenticated(null, '/api/ingest/legacy/health')).toBe(false)
     expect(shouldRedirectUnauthenticated(null, '/api/ingest/legacy/interfaces')).toBe(false)
