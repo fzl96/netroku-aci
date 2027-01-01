@@ -25,6 +25,7 @@ const DEVICE_SCALAR_SELECT = {
   assetTag: true,
   managementIp: true,
   status: true,
+  site: { select: { id: true, name: true } },
   rackId: true,
   rackPosition: true,
   deviceStackId: true,
@@ -76,6 +77,7 @@ export type SafeDeviceStack = {
 }
 
 export type SafeDevice = {
+  site?: { id: string; name: string } | null
   version?: string | null
   source?: {
     id: string
@@ -115,7 +117,7 @@ export type SafeDeviceDetail = SafeDeviceWithRack & {
         devices: Array<{
           id: string
           name: string
-          serialNumber: string
+          serialNumber: string | null
           stackMember: number | null
           stackRole: StackRole | null
           rackPosition: number | null
@@ -128,7 +130,7 @@ export type SafeDeviceDetail = SafeDeviceWithRack & {
 export type DeviceCatalogEntry = {
   id: string
   name: string
-  serialNumber: string
+  serialNumber: string | null
   rackId: string | null
   rackPosition: number | null
   rack?: { name: string } | null
@@ -158,13 +160,14 @@ export type DevicesResultsPayload = {
   sites: Array<{ id: string; name: string }>
 }
 
-type RawDevice = SafeDevice
+type RawDevice = Omit<SafeDevice, 'serialNumber'> & { serialNumber: string | null }
 
 export function toSafe(device: RawDevice): SafeDevice {
   return {
     id: device.id,
     name: device.name,
-    serialNumber: device.serialNumber,
+    serialNumber: device.serialNumber ?? '',
+    site: device.site,
     assetTag: device.assetTag,
     managementIp: device.managementIp,
     status: device.status,

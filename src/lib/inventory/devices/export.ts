@@ -5,6 +5,15 @@ import type { DeviceExportRequest } from '@/lib/schemas/device-export'
 
 const STATUS_LABEL = {
   ACTIVE: 'Active',
+  SPARE: 'Spare',
+  IN_STOCK: 'In stock',
+  FAULTY: 'Faulty',
+  RMA: 'RMA',
+  DISPOSED: 'Disposed',
+  LOST: 'Lost',
+  IN_TRANSIT: 'In transit',
+  STAGING: 'Staging',
+
   PLANNED: 'Planned',
   MAINTENANCE: 'Maintenance',
   RETIRED: 'Retired',
@@ -23,7 +32,7 @@ export function buildDeviceWorkbook(devices: SafeDeviceWithRack[]): XLSX.WorkBoo
       Vendor: device.vendor,
       Model: device.model,
       Version: device.version ?? '',
-      Site: device.rack?.site.name ?? '',
+      Site: device.site?.name ?? device.rack?.site.name ?? '',
       Rack: device.rack?.name ?? '',
       'Rack Position': device.rackPosition ?? '',
       'Height (U)': device.heightU,

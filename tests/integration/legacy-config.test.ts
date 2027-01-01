@@ -56,7 +56,11 @@ suite('legacy config HTTP contract and PostgreSQL storage', () => {
     })
   })
   afterAll(async () => {
-    await db!.device.deleteMany({ where: { serialNumber: { startsWith: prefix } } })
+    if (deviceId) {
+      await db!.inventorySource.deleteMany({ where: { deviceId } })
+      await db!.inventoryConfig.deleteMany({ where: { deviceId } })
+      await db!.device.delete({ where: { id: deviceId } })
+    }
     await db!.deviceStack.deleteMany({ where: { name: { startsWith: prefix } } })
     await db!.legacyDevice.deleteMany({ where: { siteKey: prefix } })
     await db!.inventoryReconcileJob.deleteMany({

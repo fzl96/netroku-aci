@@ -475,7 +475,9 @@ function DevicesResultsContent({
                         )}
                       </td>
                       <td className="px-4 py-2.5 whitespace-nowrap text-subtle">
-                        {device.rack ? `${device.rack.site.name} · ${device.rack.name}` : '—'}
+                        {device.rack
+                          ? `${device.rack.site.name} · ${device.rack.name}`
+                          : (device.site?.name ?? '—')}
                       </td>
                       <td className="px-4 py-2.5 text-subtle">
                         {device.deviceStack ? (

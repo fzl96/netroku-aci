@@ -57,7 +57,7 @@ export async function linkInventorySource(input: LinkInput) {
     const key = node
       ? sourceKey(node.apicHostId, node.dn)
       : sourceKey(legacy!.siteKey, legacy!.hostnameKey)
-    await lockInventory(tx)
+    await lockInventory(tx, actor, 'sources')
     const occupied = await tx.inventorySource.findUnique({
       where: { kind_sourceKey: { kind: data.kind, sourceKey: key } },
     })
@@ -133,6 +133,7 @@ export async function linkInventorySource(input: LinkInput) {
           include: { source: true },
         })
       }
+      if (!device.serialNumber) throw new Error('A valid physical serial is required.')
       await assertAvailableSerial(tx, device.serialNumber, device.id)
       serial = device.serialNumber
       if (!serialKey(serial)) throw new Error('A valid physical serial is required.')
@@ -249,7 +250,7 @@ export async function linkInventorySource(input: LinkInput) {
 export async function unlinkInventorySource(id: string) {
   const actor = await requireAdmin()
   await prisma.$transaction(async (tx) => {
-    await lockInventory(tx)
+    await lockInventory(tx, actor, 'sources')
     const source = await tx.inventorySource.findUniqueOrThrow({ where: { id } })
     await tx.auditLog.create({
       data: {

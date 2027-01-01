@@ -15,12 +15,7 @@ type NavigationScopeValue = {
 
 const NavigationScopeContext = createContext<NavigationScopeValue | null>(null)
 
-/**
- * Remembers which fabric the reader was last in. Visiting a scoped route
- * (anything under /legacy, or an ACI page) records that scope, so shared routes
- * such as /inventory keep the sidebar the reader arrived with. The cookie
- * carries it across reloads; the sidebar and the mobile top bar read one value.
- */
+/** Remember the active workspace across shared pages and reloads. */
 export function NavigationScopeProvider({
   initialScope,
   children,

@@ -86,6 +86,7 @@ export async function previewDeviceImport(
         version: true,
         status: true,
         source: true,
+        site: true,
         rack: { include: { site: true } },
         deviceStack: true,
         assetTag: true,
@@ -144,7 +145,8 @@ export async function previewDeviceImport(
   const rackPlacements = new Map<string, PlacedUnit[]>()
 
   for (const inputRow of rows) {
-    const existingDev = deviceBySerial.get(serialKey(inputRow.serialNumber))
+    const inputSerial = serialKey(inputRow.serialNumber)
+    const existingDev = inputSerial ? deviceBySerial.get(inputSerial) : undefined
     const row = { ...inputRow }
     if (existingDev && row.providedFields) {
       const defaults = {
@@ -157,7 +159,7 @@ export async function previewDeviceImport(
         vendor: existingDev.vendor,
         model: existingDev.model,
         heightU: existingDev.heightU,
-        site: existingDev.rack?.site.name ?? null,
+        site: existingDev.site?.name ?? existingDev.rack?.site.name ?? null,
         rack: existingDev.rack?.name ?? null,
         rackPosition: existingDev.rackPosition,
         stackName: existingDev.deviceStack?.name ?? null,
@@ -170,7 +172,7 @@ export async function previewDeviceImport(
           Object.entries(defaults).filter(([key]) => !row.providedFields!.includes(key)),
         ),
       )
-      row.serialNumber = existingDev.serialNumber
+      row.serialNumber = existingDev.serialNumber ?? row.serialNumber
     }
     const rowErrors: string[] = []
     const rowWarnings: string[] = []
@@ -267,7 +269,7 @@ export async function previewDeviceImport(
     // Check asset tag collision against other devices in DB
     if (row.assetTag) {
       const tagOwner = deviceByAssetTag.get(row.assetTag.toLowerCase())
-      if (tagOwner && tagOwner.serialNumber.toLowerCase() !== row.serialNumber.toLowerCase()) {
+      if (tagOwner && tagOwner.serialNumber?.toLowerCase() !== row.serialNumber.toLowerCase()) {
         rowErrors.push(
           `Asset tag "${row.assetTag}" is already used by "${tagOwner.name}" (${tagOwner.serialNumber})`,
         )
@@ -277,7 +279,7 @@ export async function previewDeviceImport(
     // Check management IP collision against other devices in DB (allowing same stack)
     if (row.managementIp) {
       const ipOwner = deviceByManagementIp.get(row.managementIp.toLowerCase())
-      if (ipOwner && ipOwner.serialNumber.toLowerCase() !== row.serialNumber.toLowerCase()) {
+      if (ipOwner && ipOwner.serialNumber?.toLowerCase() !== row.serialNumber.toLowerCase()) {
         const isSameDbStack = Boolean(
           row.stackName &&
           ipOwner.deviceStackId &&
@@ -359,7 +361,7 @@ export async function previewDeviceImport(
           for (const d of rackMatch.devices) {
             if (d.rackPosition !== null) {
               // Ignore self if updating existing device
-              if (existingDev && d.serialNumber.toLowerCase() === row.serialNumber.toLowerCase()) {
+              if (existingDev && d.serialNumber?.toLowerCase() === row.serialNumber.toLowerCase()) {
                 continue
               }
               const dBottomU = d.rackPosition
@@ -389,7 +391,7 @@ export async function previewDeviceImport(
         const conflict = stackMatch.devices.find(
           (d) =>
             d.stackMember === row.switchId &&
-            d.serialNumber.toLowerCase() !== row.serialNumber.toLowerCase(),
+            d.serialNumber?.toLowerCase() !== row.serialNumber.toLowerCase(),
         )
         if (conflict) {
           rowErrors.push(
@@ -499,7 +501,7 @@ export async function commitDeviceImport(rows: ParsedImportRow[]): Promise<Impor
 
   // 2. Perform transaction
   const result = await prisma.$transaction(async (tx) => {
-    await lockInventory(tx)
+    await lockInventory(tx, actor, 'import')
     const fresh = await previewDeviceImport(rows, [], tx)
     if (JSON.stringify(fresh.rowStates) !== JSON.stringify(validation.rowStates))
       throw new Error('Inventory changed since validation. Preview the file again.')
@@ -608,6 +610,7 @@ export async function commitDeviceImport(rows: ParsedImportRow[]): Promise<Impor
             model: row.model,
             version: row.version,
             heightU: row.heightU,
+            siteId: row.site ? siteMap.get(row.site.toLowerCase()) : null,
             rackId,
             rackPosition: row.rackPosition,
             deviceStackId,
@@ -648,6 +651,7 @@ export async function commitDeviceImport(rows: ParsedImportRow[]): Promise<Impor
             model: row.model,
             version: row.version,
             heightU: row.heightU,
+            siteId: row.site ? siteMap.get(row.site.toLowerCase()) : null,
             rackId,
             rackPosition: row.rackPosition,
             deviceStackId,

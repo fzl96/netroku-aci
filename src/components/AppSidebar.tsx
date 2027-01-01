@@ -51,7 +51,13 @@ import { scopeNames, targetPathForScope } from '@/lib/navigation-scope'
 const PARENT_ACTIVE_CLS =
   'data-[active=true]:bg-transparent data-[active=true]:before:hidden data-[active=true]:[&>svg:first-child]:text-sidebar-foreground'
 import { IconSun, IconMoon, IconChevronRight, IconChevronDown } from '@tabler/icons-react'
-import { ACI_NAV, AUTOMATION_NAV, LEGACY_INFRASTRUCTURE, type NavChild } from '@/lib/navigation'
+import {
+  INVENTORY_NAV,
+  ACI_NAV,
+  AUTOMATION_NAV,
+  LEGACY_INFRASTRUCTURE,
+  type NavChild,
+} from '@/lib/navigation'
 import { GlobalSearchTrigger } from '@/components/global-search/search-provider'
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -65,13 +71,15 @@ export function AppSidebar({ role }: { role: 'admin' | 'member' }) {
   const { scope, setScope } = useNavigationScope()
   const { activeId } = useApicSelection()
   const sourceNav =
-    scope === 'aci'
-      ? ACI_NAV
-      : [
-          ACI_NAV[0],
-          scope === 'automation' ? AUTOMATION_NAV : LEGACY_INFRASTRUCTURE,
-          ACI_NAV[ACI_NAV.length - 1],
-        ]
+    scope === 'inventory'
+      ? INVENTORY_NAV
+      : scope === 'aci'
+        ? ACI_NAV
+        : [
+            ACI_NAV[0],
+            scope === 'automation' ? AUTOMATION_NAV : LEGACY_INFRASTRUCTURE,
+            ACI_NAV[ACI_NAV.length - 1],
+          ]
   const nav = sourceNav
     .map((section) => ({
       ...section,
@@ -81,7 +89,7 @@ export function AppSidebar({ role }: { role: 'admin' | 'member' }) {
 
   function isActive(href?: string) {
     if (!href) return false
-    return href === '/' ? pathname === '/' : pathname.startsWith(href)
+    return href === '/' || href === '/inventory' ? pathname === href : pathname.startsWith(href)
   }
 
   async function handleLogout() {
@@ -92,7 +100,8 @@ export function AppSidebar({ role }: { role: 'admin' | 'member' }) {
   }
 
   function handleScopeChange(value: string) {
-    if (value !== 'aci' && value !== 'legacy' && value !== 'automation') return
+    if (value !== 'inventory' && value !== 'aci' && value !== 'legacy' && value !== 'automation')
+      return
     setScope(value)
     const target = targetPathForScope(pathname, value)
     if (target !== pathname) router.push(target)
@@ -204,6 +213,7 @@ export function AppSidebar({ role }: { role: 'admin' | 'member' }) {
             <DropdownMenuSeparator />
             <DropdownMenuRadioGroup value={scope} onValueChange={handleScopeChange}>
               <DropdownMenuRadioItem value="aci">Netroku ACI</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="inventory">Netroku Inventory</DropdownMenuRadioItem>
               <DropdownMenuRadioItem value="legacy">Netroku Legacy</DropdownMenuRadioItem>
               {role === 'admin' && (
                 <DropdownMenuRadioItem value="automation">Netroku Automation</DropdownMenuRadioItem>

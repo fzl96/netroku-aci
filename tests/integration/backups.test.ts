@@ -175,7 +175,13 @@ suite('device backups in disposable PostgreSQL', () => {
     expect(
       (await prisma.inventoryConfig.findUnique({ where: { deviceId: asset.id } }))?.rawConfig,
     ).toBe(text)
-    await prisma.device.delete({ where: { id: asset.id } })
+    await expect(
+      Promise.resolve(prisma.device.delete({ where: { id: asset.id } })),
+    ).rejects.toThrow('Retire this asset')
+    await prisma.device.update({ where: { id: asset.id }, data: { status: 'RETIRED' } })
+    expect(
+      (await prisma.inventoryConfig.findUnique({ where: { deviceId: asset.id } }))?.rawConfig,
+    ).toBe(text)
     expect(await history(target.id, 0)).toHaveLength(2)
     // APIC binary access must be denied through both CLI and artifact routes.
     await manage('device', { ...device, asset: null, platform: 'apic' })

@@ -109,7 +109,7 @@ suite('inventory discovery PostgreSQL integration (dedicated inventory_test data
         nodeId: '1',
         name: 'leaf-1',
         model: 'N9K',
-        serial: asset.serialNumber,
+        serial: `${prefix}-aci`,
         version: 'v1',
       },
     })
@@ -318,9 +318,18 @@ suite('inventory discovery PostgreSQL integration (dedicated inventory_test data
     )
     expect(stack.devices.every((d) => d.version === null)).toBe(true)
     const mutation = await import('../../src/lib/inventory/devices/mutation')
-    await mutation.deleteDeviceRecord(members[0].id)
-    await mutation.deleteDeviceRecord(members[1].id)
-    await expect(mutation.deleteDeviceRecord(members[2].id)).rejects.toThrow('Unlink the stack')
+    // Stack membership is now historical. Removing a member must retain its asset.
+    await expect(mutation.deleteDeviceRecord(members[0].id)).rejects.toThrow('Retire this asset')
+    const detach = (i: number) =>
+      mutation.updateDeviceRecord(members[i].id, {
+        ...members[i],
+        serialNumber: `${prefix}-member-${i + 1}`,
+        deviceStackName: null,
+      })
+    await detach(0)
+    await detach(1)
+    await expect(detach(2)).rejects.toThrow('Unlink the stack')
+    expect(await db!.device.count({ where: { deviceStackId: stack.id } })).toBe(1)
   })
   test('fenced host lease rejects overlapping or superseded runs', async () => {
     const token = await lease.acquireNodeLease(hostId)

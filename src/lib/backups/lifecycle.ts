@@ -57,6 +57,7 @@ export async function syncPending() {
         const valid = asset
           ? device &&
             !device.deviceStackId &&
+            linked !== null &&
             linked === device.serialNumber &&
             (!serial || serial.toLowerCase() === linked.toLowerCase())
           : await tx.device.count({ where: { deviceStackId: stack } })

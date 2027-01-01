@@ -158,7 +158,7 @@ export async function administration() {
       >`SELECT coalesce(sum(octet_length(payload)),0)::float8 bytes,count(*)::int items FROM backups.content`,
       prisma.$queryRaw<
         { id: string; name: string; kind: string }[]
-      >`SELECT id,name || ' / ' || "serialNumber" name,'asset' AS kind FROM device WHERE device_stack_id IS NULL UNION ALL SELECT id,name,'stack' FROM device_stack s WHERE EXISTS(SELECT FROM device WHERE device_stack_id=s.id) ORDER BY name`,
+      >`SELECT id,name || ' / ' || coalesce("serialNumber",'Unverified') name,'asset' AS kind FROM device WHERE device_stack_id IS NULL UNION ALL SELECT id,name,'stack' FROM device_stack s WHERE EXISTS(SELECT FROM device WHERE device_stack_id=s.id) ORDER BY name`,
       prisma.$queryRaw<
         { name: string; sync: string }[]
       >`SELECT name,sync FROM backups.capture WHERE sync IN ('conflict','unlinked','pending') AND removed IS NULL ORDER BY collected DESC LIMIT 20`,

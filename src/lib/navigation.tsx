@@ -69,20 +69,6 @@ export const ACI_NAV: NavSection[] = [
         href: '/inventory',
         label: 'Inventory',
         icon: <IconBoxSeam size={15} stroke={1.75} />,
-        children: [
-          {
-            href: '/inventory/devices',
-            label: 'Devices',
-          },
-          {
-            href: '/inventory/racks',
-            label: 'Racks',
-          },
-          {
-            href: '/inventory/warehouse',
-            label: 'Warehouse Stock',
-          },
-        ],
       },
     ],
   },
@@ -316,3 +302,48 @@ export const LEGACY_INFRASTRUCTURE: NavSection = {
     },
   ],
 }
+
+export const INVENTORY_NAV: NavSection[] = [
+  {
+    group: '',
+    items: [
+      { href: '/inventory', label: 'Overview', icon: <IconLayoutDashboard size={15} /> },
+      { href: '/inventory/managed', label: 'Managed Devices', icon: <IconRouter size={15} /> },
+      { href: '/inventory/assets', label: 'Physical Assets', icon: <IconServer size={15} /> },
+      { href: '/inventory/sites', label: 'Sites', icon: <IconTopologyStar3 size={15} /> },
+      { href: '/inventory/racks', label: 'Racks', icon: <IconServer2 size={15} /> },
+    ],
+  },
+  {
+    group: 'Management',
+    items: [
+      { href: '/inventory/catalog', label: 'Hardware Catalog', icon: <IconBoxSeam size={15} /> },
+      {
+        href: '/inventory/discovered',
+        label: 'Discovered Devices',
+        icon: <IconDeviceDesktopSearch size={15} />,
+      },
+      {
+        href: '/inventory/compliance',
+        label: 'Compliance',
+        icon: <IconClipboardCheck size={15} />,
+      },
+      { href: '/inventory/activity', label: 'Activity History', icon: <IconHistory size={15} /> },
+      {
+        href: '/inventory/migration',
+        label: 'Migration',
+        adminOnly: true,
+        icon: <IconDatabase size={15} />,
+      },
+    ],
+  },
+  {
+    group: 'Related',
+    items: [
+      { href: '/inventory/warehouse', label: 'Warehouse Stock', icon: <IconBoxSeam size={15} /> },
+      { href: '/inventory/devices', label: 'Device Directory', icon: <IconServer size={15} /> },
+      ...ACI_NAV[0].items.filter((i) => i.href !== '/inventory'),
+    ],
+  },
+  ACI_NAV[ACI_NAV.length - 1],
+]

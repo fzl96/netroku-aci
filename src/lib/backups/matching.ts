@@ -72,7 +72,7 @@ async function inventory(tx: Tx) {
     owner.addresses.push({
       name: device.name,
       ip: address(device.managementIp),
-      serial: device.serialNumber,
+      serial: device.serialNumber ?? undefined,
     })
   }
   for (const owner of owners.values()) {

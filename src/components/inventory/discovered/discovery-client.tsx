@@ -1087,7 +1087,11 @@ export function DiscoveryClient({ data }: { data: DiscoveryData }) {
                                     target.version || 'Unknown',
                                     row.version || target.version || 'Unknown',
                                   ],
-                                  ['Serial', target.serialNumber, target.serialNumber],
+                                  [
+                                    'Serial',
+                                    target.serialNumber ?? 'Unknown',
+                                    target.serialNumber ?? 'Unknown',
+                                  ],
                                 ]}
                               />
                             </div>

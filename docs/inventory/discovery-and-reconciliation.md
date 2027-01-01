@@ -1,0 +1,7 @@
+# Discovery and reconciliation
+
+Keep APIC discovery for fabric nodes. Support manual and CSV enrollment for access points. Consolidate existing explicit links, Legacy observations and historical backups in the discovery workflow. Prefer existing relationships, then confirmed serials, then unique zone-scoped hostname and IP pairs. Check historical names and IPs against capture dates. Missing dates and contradictory matches require review. Archived commands can suggest hardware details but cannot enroll services or replace current compliance data.
+
+Use one primary technical source per owner and retain secondary evidence. Permit reliable ACI registration, propose Legacy registration and review historical evidence. Handle planned replacements only for authorized equipment during the approved window. Unexpected serial changes freeze automatic technical changes and mark results unverified while identity and authentication checks permit continued observation. Never infer RMA status or remove a member from one missed poll. Require member-specific serial evidence before changing stacks.
+
+Inventory Health should distinguish missing identity, missing location, ambiguous ownership, gaps in service coverage and genuine lifecycle risks. Spares do not need IPs. An administrator can merge duplicate records after previewing conflicts, preserving references, redirects and audit history. Distinct hardware requires a replacement workflow.

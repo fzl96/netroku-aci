@@ -41,6 +41,10 @@ mock.module('@/lib/auth', () => ({ AuthenticationRequiredError, requireSession, 
 mock.module('@/lib/audit', () => ({ recordAudit }))
 mock.module('@/lib/prisma', () => ({
   prisma: {
+    $queryRaw: async () => [],
+    $transaction(fn: (tx: unknown) => unknown) {
+      return fn(this)
+    },
     site: {
       findMany: siteFindMany,
       create: siteCreate,
@@ -108,7 +112,7 @@ describe('site mutations', () => {
       throw Object.assign(new Error('FK'), { code: 'P2003' })
     })
     await expect(mutation.deleteSiteRecord('s1')).rejects.toThrow(
-      'Cannot delete a site that still has racks',
+      'Cannot delete a site that still has racks or devices',
     )
   })
 

@@ -14,7 +14,7 @@ export type RawDeviceListParams = {
 
 export type DeviceListParams = {
   query: string
-  /** Site ids. A device matches when its rack sits in any of them. */
+  /** Site ids. A device matches when it belongs to any of them. */
   sites: string[]
   sources: DeviceSourceFilter[]
   page: number
@@ -44,7 +44,7 @@ export function parseDeviceListParams(input: RawDeviceListParams): DeviceListPar
 
 export function buildDeviceWhere(params: DeviceListParams): Prisma.DeviceWhereInput {
   const filters: Prisma.DeviceWhereInput[] = []
-  if (params.sites.length) filters.push({ rack: { siteId: { in: params.sites } } })
+  if (params.sites.length) filters.push({ siteId: { in: params.sites } })
   if (params.sources.length) {
     const kinds = params.sources.filter((kind) => kind !== 'UNLINKED')
     const sources: Prisma.DeviceWhereInput[] = []
@@ -75,7 +75,7 @@ export function buildDeviceWhere(params: DeviceListParams): Prisma.DeviceWhereIn
         { vendor: { contains: params.query, mode: 'insensitive' } },
         { model: { contains: params.query, mode: 'insensitive' } },
         { rack: { name: { contains: params.query, mode: 'insensitive' } } },
-        { rack: { site: { name: { contains: params.query, mode: 'insensitive' } } } },
+        { site: { name: { contains: params.query, mode: 'insensitive' } } },
         { deviceStack: { name: { contains: params.query, mode: 'insensitive' } } },
       ],
     })

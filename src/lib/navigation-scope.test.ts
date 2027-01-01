@@ -12,15 +12,15 @@ describe('explicitScopeForPath', () => {
     expect(explicitScopeForPath('/scheduler')).toBe('aci')
     expect(explicitScopeForPath('/dashboard')).toBeNull()
     expect(explicitScopeForPath('/backups')).toBeNull()
-    expect(explicitScopeForPath('/inventory')).toBeNull()
-    expect(explicitScopeForPath('/inventory/devices/abc')).toBeNull()
+    expect(explicitScopeForPath('/inventory')).toBe('inventory')
+    expect(explicitScopeForPath('/inventory/devices/abc')).toBe('inventory')
   })
 })
 
 describe('resolveNavigationScope', () => {
-  it('keeps the reader scope on inventory routes', () => {
-    expect(resolveNavigationScope('/inventory/devices', 'legacy')).toBe('legacy')
-    expect(resolveNavigationScope('/inventory/racks', 'aci')).toBe('aci')
+  it('pins the inventory workspace', () => {
+    expect(resolveNavigationScope('/inventory/devices', 'legacy')).toBe('inventory')
+    expect(resolveNavigationScope('/inventory/racks', 'aci')).toBe('inventory')
     expect(resolveNavigationScope('/inventory-internal', 'legacy')).toBe('aci')
   })
 
@@ -47,7 +47,7 @@ describe('targetPathForScope', () => {
     expect(targetPathForScope('/dashboard', 'automation')).toBe('/automation/backup')
     expect(targetPathForScope('/legacy/devices', 'automation')).toBe('/automation/backup')
     expect(resolveNavigationScope('/automation/branch-template', 'legacy')).toBe('automation')
-    expect(resolveNavigationScope('/inventory', 'automation')).toBe('automation')
+    expect(resolveNavigationScope('/inventory', 'automation')).toBe('inventory')
     expect(resolveNavigationScope('/automation-other', 'automation')).toBe('aci')
     expect(targetPathForScope('/automation/backup', 'legacy')).toBe('/legacy/devices')
     expect(targetPathForScope('/automation/backup', 'aci')).toBe('/apic-hosts')
@@ -65,7 +65,9 @@ describe('targetPathForScope', () => {
 
   it('keeps shared routes and applies documented fallbacks', () => {
     expect(targetPathForScope('/settings', 'legacy')).toBe('/settings')
-    expect(targetPathForScope('/inventory/devices', 'legacy')).toBe('/inventory/devices')
+    expect(targetPathForScope('/inventory/devices', 'legacy')).toBe('/legacy/devices')
+    expect(targetPathForScope('/dashboard', 'inventory')).toBe('/inventory')
+    expect(resolveNavigationScope('/backups', 'inventory')).toBe('inventory')
     expect(targetPathForScope('/legacy/health', 'aci')).toBe('/apic-hosts')
     expect(targetPathForScope('/epgs', 'legacy')).toBe('/legacy/devices')
   })

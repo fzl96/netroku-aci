@@ -3,7 +3,7 @@ import 'server-only'
 import { prisma } from '@/lib/prisma'
 import { requireAdmin } from '@/lib/auth'
 import { recordAudit } from '@/lib/audit'
-import { invalidateInventoryReads } from '@/lib/inventory/mutation'
+import { changeLocation, invalidateInventoryReads } from '@/lib/inventory/mutation'
 import {
   rackSchema,
   rackUpdateSchema,
@@ -17,13 +17,15 @@ export async function createRackRecord(data: RackFormValues): Promise<SafeRack> 
   const parsed = rackSchema.safeParse(data)
   if (!parsed.success) throw new Error('Invalid data')
 
-  const rack = await prisma.rack.create({
-    data: {
-      name: parsed.data.name,
-      heightU: parsed.data.heightU,
-      siteId: parsed.data.siteId,
-    },
-  })
+  const rack = await changeLocation(actor, (tx) =>
+    tx.rack.create({
+      data: {
+        name: parsed.data.name,
+        heightU: parsed.data.heightU,
+        siteId: parsed.data.siteId,
+      },
+    }),
+  )
   invalidateInventoryReads()
   await recordAudit({
     userId: actor.id,
@@ -39,14 +41,16 @@ export async function updateRackRecord(id: string, data: RackUpdateFormValues): 
   const parsed = rackUpdateSchema.safeParse(data)
   if (!parsed.success) throw new Error('Invalid data')
 
-  const result = await prisma.rack.updateMany({
-    where: { id },
-    data: {
-      name: parsed.data.name,
-      heightU: parsed.data.heightU,
-      siteId: parsed.data.siteId,
-    },
-  })
+  const result = await changeLocation(actor, (tx) =>
+    tx.rack.updateMany({
+      where: { id },
+      data: {
+        name: parsed.data.name,
+        heightU: parsed.data.heightU,
+        siteId: parsed.data.siteId,
+      },
+    }),
+  )
   if (result.count === 0) throw new Error('Rack not found')
   const rack = await prisma.rack.findUniqueOrThrow({ where: { id } })
   invalidateInventoryReads()
@@ -62,7 +66,7 @@ export async function updateRackRecord(id: string, data: RackUpdateFormValues): 
 export async function deleteRackRecord(id: string): Promise<void> {
   const actor = await requireAdmin()
   const existing = await prisma.rack.findUnique({ where: { id } })
-  const result = await prisma.rack.deleteMany({ where: { id } })
+  const result = await changeLocation(actor, (tx) => tx.rack.deleteMany({ where: { id } }))
   if (result.count === 0) throw new Error('Rack not found')
   invalidateInventoryReads()
   await recordAudit({

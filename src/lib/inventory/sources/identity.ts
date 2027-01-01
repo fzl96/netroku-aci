@@ -25,7 +25,7 @@ export const ownedFields = ['name', 'serialNumber', 'model', 'version'] as const
 export function assertOwnedFields(
   existing: {
     name: string
-    serialNumber: string
+    serialNumber: string | null
     model: string
     version?: string | null
     source?: unknown
@@ -40,7 +40,7 @@ export function assertOwnedFields(
   }
 }
 export function technicalPatch(
-  existing: { name: string; serialNumber: string; model: string; version: string | null },
+  existing: { name: string; serialNumber: string | null; model: string; version: string | null },
   observation: Observation,
 ) {
   const patch: Partial<typeof existing> = {}

@@ -298,7 +298,7 @@ function RacksResultsContent({
         movedDevice = {
           id: catalogDevice.id,
           name: catalogDevice.name,
-          serialNumber: catalogDevice.serialNumber,
+          serialNumber: catalogDevice.serialNumber ?? '',
           rackPosition,
           deviceStack: catalogDevice.deviceStack,
           stackMember: catalogDevice.stackMember,

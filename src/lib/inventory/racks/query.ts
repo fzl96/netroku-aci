@@ -75,7 +75,7 @@ export async function getRacksBySite(siteId: string): Promise<SafeRackWithDevice
           devices: rack.devices.map((device) => ({
             id: device.id,
             name: device.name,
-            serialNumber: device.serialNumber,
+            serialNumber: device.serialNumber ?? '',
             rackPosition: device.rackPosition,
             deviceStack: device.deviceStack,
             stackMember: device.stackMember,

@@ -3,7 +3,7 @@ import {
   assertStackCanBecomeEmpty,
   assertAvailableSerial,
 } from '@/lib/inventory/sources/locking'
-import { assertOwnedFields } from '@/lib/inventory/sources/identity'
+import { assertOwnedFields, serialKey } from '@/lib/inventory/sources/identity'
 import 'server-only'
 
 import { z } from 'zod'
@@ -32,7 +32,7 @@ export async function createDeviceRecord(data: DeviceFormValues): Promise<SafeDe
   const stackMember = stackName ? (parsed.data.stackMember ?? null) : null
 
   const device = await prisma.$transaction(async (tx) => {
-    await lockInventory(tx)
+    await lockInventory(tx, actor, 'devices')
     let deviceStackId: string | null = null
     if (stackName) {
       let stack = await tx.deviceStack.findFirst({ where: { name: stackName } })
@@ -102,6 +102,7 @@ export async function createDeviceRecord(data: DeviceFormValues): Promise<SafeDe
       where: { id: created.id },
       include: {
         source: true,
+        site: { select: { id: true, name: true } },
         rack: { include: { site: true } },
         deviceStack: {
           select: {
@@ -142,13 +143,18 @@ export async function updateDeviceRecord(
   const stackMember = stackName ? (parsed.data.stackMember ?? null) : null
 
   const device = await prisma.$transaction(async (tx) => {
-    await lockInventory(tx)
+    await lockInventory(tx, actor, 'devices')
     const existing = await tx.device.findUnique({
       where: { id },
       include: { source: true },
     })
     if (!existing) throw new Error('Device not found')
     assertOwnedFields(existing, parsed.data)
+    if (
+      serialKey(existing.serialNumber) &&
+      serialKey(existing.serialNumber) !== serialKey(parsed.data.serialNumber)
+    )
+      throw new Error('Register replacement hardware as a separate asset.')
     await assertAvailableSerial(tx, parsed.data.serialNumber, id)
 
     const prevStackId = existing.deviceStackId
@@ -251,6 +257,7 @@ export async function updateDeviceRecord(
       where: { id },
       include: {
         source: true,
+        site: { select: { id: true, name: true } },
         rack: { include: { site: true } },
         deviceStack: {
           select: {
@@ -281,13 +288,22 @@ export async function updateDeviceRecord(
 export async function deleteDeviceRecord(id: string): Promise<void> {
   const actor = await requireAdmin()
   const existing = await prisma.$transaction(async (tx) => {
-    await lockInventory(tx)
+    await lockInventory(tx, actor, 'devices')
     const existing = await tx.device.findUnique({
       where: { id },
       select: { name: true, serialNumber: true, deviceStackId: true },
     })
     if (!existing) throw new Error('Device not found')
-    await tx.device.delete({ where: { id } })
+    try {
+      await tx.device.delete({ where: { id } })
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        (error.message.includes('Retire this asset') || ('code' in error && error.code === 'P2003'))
+      )
+        throw new Error('Retire this asset to preserve its history.')
+      throw error
+    }
     if (existing.deviceStackId) {
       const count = await tx.device.count({ where: { deviceStackId: existing.deviceStackId } })
       if (count === 0) {
@@ -317,7 +333,7 @@ export async function updateDevicePlacementRecord(
   const actor = await requireAdmin()
 
   const device = await prisma.$transaction(async (tx) => {
-    await lockInventory(tx)
+    await lockInventory(tx, actor, 'devices')
     const [rack, movingDevice, siblings] = await Promise.all([
       tx.rack.findUnique({ where: { id: rackId }, select: { heightU: true } }),
       tx.device.findUnique({ where: { id: deviceId }, select: { heightU: true } }),
@@ -349,7 +365,7 @@ export async function updateDevicePlacementRecord(
 export async function clearDevicePlacementRecord(deviceId: string): Promise<SafeDevice> {
   const actor = await requireAdmin()
   const device = await prisma.$transaction(async (tx) => {
-    await lockInventory(tx)
+    await lockInventory(tx, actor, 'devices')
     return tx.device.update({ where: { id: deviceId }, data: { rackId: null, rackPosition: null } })
   })
   invalidateInventoryReads()
@@ -371,7 +387,7 @@ export async function updateDeviceHeightRecord(
   if (!parsedHeight.success) throw new Error('Invalid height')
 
   const device = await prisma.$transaction(async (tx) => {
-    await lockInventory(tx)
+    await lockInventory(tx, actor, 'devices')
     const movingDevice = await tx.device.findUnique({
       where: { id: deviceId },
       select: { rackId: true, rackPosition: true },

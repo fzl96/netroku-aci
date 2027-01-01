@@ -65,6 +65,9 @@ function DeviceDetailHeader({ device }: { device: SafeDeviceDetail }) {
           >
             Backups
           </Link>
+          <Link href={`/inventory/assets/${device.id}`} className="text-primary hover:underline">
+            Asset record
+          </Link>
           <DeviceStatusBadge status={device.status} />
         </div>
       </div>
@@ -77,7 +80,9 @@ function LocationSection({ device }: { device: SafeDeviceDetail }) {
   if (!rack) {
     return (
       <DetailSection title="Location">
-        <p className="text-sm text-muted-foreground">Not placed in a rack yet.</p>
+        <p className="text-sm text-muted-foreground">
+          {device.site?.name ?? 'Unknown site'} · No rack assigned
+        </p>
         <Link
           href="/inventory/racks"
           className="mt-2 inline-block text-xs text-primary hover:underline"

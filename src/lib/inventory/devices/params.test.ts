@@ -56,13 +56,13 @@ describe('buildDeviceWhere', () => {
     })
   })
 
-  it('filters by the rack site and combines it with a query', () => {
+  it('filters by the asset site even without a rack and combines it with a query', () => {
     expect(buildDeviceWhere({ query: '', sites: ['s1'], sources: [], page: 1 })).toEqual({
-      rack: { siteId: { in: ['s1'] } },
+      siteId: { in: ['s1'] },
     })
     const where = buildDeviceWhere({ query: 'core', sites: ['s1', 's2'], sources: [], page: 1 })
     expect(where.AND).toHaveLength(2)
-    expect(where.AND).toContainEqual({ rack: { siteId: { in: ['s1', 's2'] } } })
+    expect(where.AND).toContainEqual({ siteId: { in: ['s1', 's2'] } })
   })
 
   it('matches direct sources and falls back to stack sources only for unlinked members', () => {

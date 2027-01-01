@@ -5,8 +5,17 @@ import type { Prisma } from '@prisma/client'
  * A single lock also orders multi-device CSV/stack edits without lock inversions.
  * Take source row locks before this lock when adopting; workers do not lock sources.
  */
-export async function lockInventory(tx: Prisma.TransactionClient) {
+export async function lockInventory(
+  tx: Prisma.TransactionClient,
+  actor?: { id: string; userName: string },
+  source = 'compatibility',
+  reason = '',
+  ticket = '',
+) {
   await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(721460901)`
+  if (actor)
+    await tx.$queryRaw`SELECT set_config('inventory.actor',${actor.userName + ' (' + actor.id + ')'},true),set_config('inventory.source',${source},true),
+ set_config('inventory.reason',${reason},true),set_config('inventory.ticket',${ticket},true)`
 }
 export async function assertStackCanBecomeEmpty(tx: Prisma.TransactionClient, id: string) {
   if (await tx.inventorySource.findUnique({ where: { deviceStackId: id } })) {

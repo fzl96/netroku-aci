@@ -55,6 +55,10 @@ mock.module('@/lib/auth', () => ({ AuthenticationRequiredError, requireSession, 
 mock.module('@/lib/audit', () => ({ recordAudit }))
 mock.module('@/lib/prisma', () => ({
   prisma: {
+    $queryRaw: async () => [],
+    $transaction(fn: (tx: unknown) => unknown) {
+      return fn(this)
+    },
     rack: {
       findMany: (args: unknown) => {
         const a = args as { select?: unknown; where?: { siteId?: string } }

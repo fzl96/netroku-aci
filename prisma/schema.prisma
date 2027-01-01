@@ -14,6 +14,14 @@ enum DeviceStatus {
   PLANNED
   RETIRED
   MAINTENANCE
+  IN_STOCK
+  SPARE
+  STAGING
+  IN_TRANSIT
+  FAULTY
+  RMA
+  DISPOSED
+  LOST
 }
 
 enum StackRole {
@@ -115,7 +123,13 @@ model Site {
   latitude  Float?
   longitude Float?
 
-  racks Rack[]
+  code           String? @unique
+  classification String  @default("Other")
+  region         String?
+  city           String?
+
+  racks  Rack[]
+  assets Device[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -157,12 +171,18 @@ model Device {
   source       InventorySource?
   id           String           @id @default(cuid())
   name         String // Hostname
-  serialNumber String           @unique
+  serialNumber String?          @unique
   assetTag     String?          @unique
   managementIp String?          @map("management_ip")
   status       DeviceStatus     @default(ACTIVE)
 
   // Location
+  location     String?
+  notes        String?
+  kind         String  @default("Unclassified")
+  assetNumber  BigInt  @unique @default(autoincrement()) @map("asset_no") @ignore
+  siteId       String? @map("site_id")
+  site         Site?   @relation(fields: [siteId], references: [id], onDelete: Restrict)
   rackId       String?
   rack         Rack?   @relation(fields: [rackId], references: [id])
   rackPosition Int? // e.g. 10 (Unit 10)
@@ -182,6 +202,7 @@ model Device {
   updatedAt DateTime @updatedAt
 
   @@index([managementIp])
+  @@index([siteId], map: "device_site_idx")
   @@map("device")
 }
 
