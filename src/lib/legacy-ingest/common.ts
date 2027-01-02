@@ -1,3 +1,4 @@
+import { observeReplacement } from '@/lib/inventory/reconciliation/replacement'
 import { enqueueLegacyChange, orderedMetadata } from '@/lib/inventory/sources/outbox'
 import { createHash } from 'crypto'
 import {
@@ -222,6 +223,8 @@ export async function ingestLegacyFeature(
         },
       })
       await enqueueLegacyChange(tx, before.inventoryRevision === 0 ? null : before, after)
+      if (ordered.data.serialNumber && !ordered.conflict)
+        await observeReplacement(tx, device.id, ordered.data.serialNumber, collectedAt)
       const receipt = await tx.legacyIngestReceipt.create({
         data: { ...key, collectedAt, payloadHash },
         select: { id: true },

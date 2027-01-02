@@ -14,6 +14,9 @@ import {
 } from './storage'
 
 export type CaptureRow = {
+  managed: string | null
+  managed_name: string | null
+  hardware: string | null
   id: string
   device: string
   name: string
@@ -77,13 +80,22 @@ export async function overview() {
  ) history ON true ORDER BY d.site,d.name`
 }
 
-export async function history(device: string | null, offset: number) {
+export async function history(
+  device: string | null,
+  offset: number,
+  managed: string | null = null,
+) {
   return prisma.$queryRaw<
     CaptureRow[]
-  >`SELECT c.archive_path,c.archive_date::text,c.id,c.device,c.name,c.site,c.platform,c.collected,c.status,c.run,p.name AS profile,p.version,j.status AS run_status,
+  >`SELECT m.id managed,m.name managed_name,d."serialNumber" hardware,c.archive_path,c.archive_date::text,c.id,c.device,c.name,c.site,c.platform,c.collected,c.status,c.run,p.name AS profile,p.version,j.status AS run_status,
  EXISTS(SELECT FROM backups.result r WHERE r.capture=c.id AND r.collected=c.collected AND r.removed IS NOT NULL) partial
  FROM backups.capture c JOIN backups.run j ON j.id=c.run JOIN backups.profile p ON p.id=j.profile
- WHERE c.removed IS NULL AND (${device}::text IS NULL OR c.device=${device})
+ LEFT JOIN inventory.capture_owner o ON o.capture=c.id
+ LEFT JOIN inventory.redirect mr ON mr.entity='managed' AND mr.old_id=o.managed
+ LEFT JOIN inventory.managed m ON m.id=coalesce(mr.survivor,o.managed)
+ LEFT JOIN inventory.redirect ar ON ar.entity='device' AND ar.old_id=o.asset
+ LEFT JOIN device d ON d.id=coalesce(ar.survivor,o.asset)
+ WHERE (${managed}::text IS NULL OR m.id=${managed}) AND c.removed IS NULL AND (${device}::text IS NULL OR c.device=${device})
  ORDER BY c.collected DESC,c.id DESC LIMIT 50 OFFSET ${offset}`
 }
 

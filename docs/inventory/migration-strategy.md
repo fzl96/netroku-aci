@@ -15,3 +15,15 @@ For the repository's Compose deployment, rebuild the `migrate` and `app` service
 The preview groups existing stacks and checks member numbering, serials, addresses, current assignments, lifecycle and site consistency. Active devices with one usable, unclaimed address and no conflicting evidence are proposed. Equipment with no source, stack or IP remains physical only. Review conflicts in the existing Device Directory or register a managed device explicitly. If another operator changes the proposed data, refresh and review the new preview before applying.
 
 For integration tests use a disposable local PostgreSQL database named `inventory_test`, apply all migrations, and set `INVENTORY_TEST_DATABASE_URL` to that database. Run `bun test tests/integration/inventory-foundation.test.ts`. Run discovery and Legacy configuration tests in separate Bun processes to isolate their mocks. The backup tests use a separate local `backups_test` database with `BACKUP_TEST_DATABASE_URL`.
+
+## Phase 2 deployment
+
+Rebuild the Compose **migrate** and **app** services together. The migration adds tables, views and triggers in PostgreSQL. It does not copy backup payloads or start any collection jobs. No new environment variables are required. The app needs its existing backup keys to read encrypted live configurations and permission to create temporary tables for historical review.
+
+Rehearse on an isolated restore first. Compare device, stack, source, configuration and capture counts before and after deploying. Apply the Phase 1 proposals before reviewing collection links. Follow the [operator guide](README.md#reconcile-existing-devices). Check a standalone device, a stack, an unmapped target and an archive older than the first identity period. Compare a sample of serials and timestamps against the original records. Check the live configuration source, the report and both directions of each link.
+
+Historical review reads capture metadata and uses a transaction-local snapshot for the write. It can use temporary disk and hold the Inventory write lock during a large batch. Prefer a quiet period and use bounded dates for a large archive. A stale preview or failed transaction leaves the selected batch unapplied. Refresh and inspect the queue before retrying. A completed batch disappears from the queue. Do not backdate an identity period to make an old archive match.
+
+If verification fails, stop approving changes and preserve the activity log. An administrator can unlink a collection link or cancel a pending replacement. Unlinking does not undo completed merges, replacements or historical assignments. Restore the tested snapshot separately and reconcile intervening changes before switching databases if a committed migration needs to be reversed. Keep the matching application and database version together.
+
+Use the disposable database setup above for `bun test tests/integration/inventory-reconciliation.test.ts`. The suite checks administrator access, stale previews, shared operational targets, date-only and timed captures, manual date selection, compliance eligibility, replacement boundaries, merge conflicts and redirects.

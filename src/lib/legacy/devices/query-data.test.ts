@@ -48,6 +48,7 @@ mock.module('server-only', () => ({}))
 mock.module('@/lib/auth', () => ({ AuthenticationRequiredError, requireSession }))
 mock.module('@/lib/prisma', () => ({
   prisma: {
+    $queryRaw: async () => [],
     legacyDevice: { findMany: deviceFindMany, count: deviceCount },
     legacyCollectionDevice: { findMany: async () => [{ deviceType: 'cisco_xe' }] },
   },

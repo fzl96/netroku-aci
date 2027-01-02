@@ -17,6 +17,7 @@ import { toast } from 'sonner'
 import { Editor } from './editor'
 
 type Props = {
+  sourcePanel?: ReactNode
   section: Section
   view?: DirectoryView
   data: Registry
@@ -290,6 +291,10 @@ function Migration({ plan, data }: { plan: NonNullable<Props['plan']>; data: Reg
   return (
     <>
       <p className="max-w-3xl text-subtle">
+        <Link className={link} href="/inventory/discovered">
+          Next · Review collection links and historical backups →
+        </Link>
+        <br />
         Create managed identities from existing equipment. This step preserves original asset IDs,
         rack placements and stack membership. Collection settings stay unchanged.
       </p>
@@ -862,15 +867,30 @@ function Detail({
         </Link>
         {'number' in item && (
           <>
-            <Link className={link} href={'/inventory/devices/' + id}>
-              Device directory
-            </Link>
             <Link className={link} href={'/backups?owner=' + encodeURIComponent(item.stack ?? id)}>
               Backups
             </Link>
             {item.managed && (
               <Link className={link} href={'/inventory/managed/' + item.managed}>
                 Managed device
+              </Link>
+            )}
+          </>
+        )}
+        {'members' in item && (
+          <>
+            <Link className={link} href={'/backups?owner=managed:' + encodeURIComponent(id)}>
+              Backup history
+            </Link>
+            <Link
+              className={link}
+              href={'/inventory/compliance?q=' + encodeURIComponent(item.name)}
+            >
+              Compliance
+            </Link>
+            {admin && (
+              <Link className={link} href={'/inventory/review?managed=' + id}>
+                Replace hardware
               </Link>
             )}
           </>
@@ -993,7 +1013,42 @@ export function Workspace(props: Props) {
         ) : section === 'migration' ? (
           plan && <Migration plan={plan} data={data} />
         ) : id ? (
-          <Detail {...{ entity: section, id, admin, data, changes }} />
+          <>
+            <Detail {...{ entity: section, id, admin, data, changes }} />
+            {props.sourcePanel}
+            {changes?.observations?.length ? (
+              <section className="space-y-2 rounded-lg border p-4">
+                <h2 className="font-semibold">Recent Legacy observations</h2>
+                {changes.observations.map((o, i) => (
+                  <p key={i}>
+                    {time(o.at)} · {o.feature} · {o.samples} samples ·{' '}
+                    {o.hardware || 'Hardware unknown'}
+                  </p>
+                ))}
+              </section>
+            ) : null}
+            {changes?.links?.length ? (
+              <section className="space-y-2 rounded-lg border p-4">
+                <h2 className="font-semibold">Collection links</h2>
+                {changes.links.map((r) => (
+                  <p key={r.kind + r.ref}>
+                    {r.kind} ·{' '}
+                    {r.kind === 'LEGACY' ? (
+                      <Link
+                        className={link}
+                        href={'/legacy/devices?selected=' + encodeURIComponent(r.ref)}
+                      >
+                        {r.name}
+                      </Link>
+                    ) : (
+                      r.name
+                    )}{' '}
+                    · {r.basis}
+                  </p>
+                ))}
+              </section>
+            ) : null}
+          </>
         ) : (
           <Directory {...props} entity={section} />
         )}

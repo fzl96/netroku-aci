@@ -36,6 +36,7 @@ const DEVICE_SELECT = {
 type StoredLegacyDevice = Prisma.LegacyDeviceGetPayload<{ select: typeof DEVICE_SELECT }>
 
 export type LegacyDeviceRow = {
+  managed?: string
   id: string
   site: string
   hostname: string
@@ -217,7 +218,7 @@ export async function getLegacyDeviceResults(
   params: LegacyDevicePageParams,
 ): Promise<LegacyDeviceResults> {
   await authorize()
-  return readDeviceData(() =>
+  const results = await readDeviceData(() =>
     unstable_cache(
       async (): Promise<LegacyDeviceResults> => {
         const where = {
@@ -258,4 +259,13 @@ export async function getLegacyDeviceResults(
       cacheOptions,
     )(),
   )
+  if (!results.rows.length) return results
+  const owners = await readDeviceData(
+    () =>
+      prisma.$queryRaw<
+        { ref: string; managed: string }[]
+      >`SELECT ref,managed FROM inventory.relationship WHERE kind='LEGACY' AND ref=ANY(${results.rows.map((row) => row.id)}::text[])`,
+  )
+  const byId = new Map(owners.map((o) => [o.ref, o.managed]))
+  return { ...results, rows: results.rows.map((row) => ({ ...row, managed: byId.get(row.id) })) }
 }

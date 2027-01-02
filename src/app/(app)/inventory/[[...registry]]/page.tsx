@@ -1,4 +1,4 @@
-import { notFound } from 'next/navigation'
+import { notFound, redirect } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
 import { authorizeInventoryRead } from '@/lib/inventory/authorize'
 import {
@@ -8,6 +8,7 @@ import {
   type Section,
 } from '@/lib/inventory/foundation/fields'
 import { history, readiness, registry } from '@/lib/inventory/foundation/registry'
+import { SourcePanel } from '@/components/inventory/discovered/source-panel'
 import { Workspace } from '@/components/inventory/foundation/workspace'
 
 export const metadata = { title: 'Inventory' }
@@ -27,6 +28,12 @@ export default async function Page({
   const admin = actor.role === 'admin'
   if (!Object.hasOwn(sections, section) || parts.length > 2 || (section === 'migration' && !admin))
     notFound()
+  if (id && (section === 'managed' || section === 'assets')) {
+    const [merged] = await prisma.$queryRaw<
+      { survivor: string }[]
+    >`SELECT survivor FROM inventory.redirect WHERE entity=${section === 'assets' ? 'device' : 'managed'} AND old_id=${id}`
+    if (merged) redirect('/inventory/' + section + '/' + merged.survivor)
+  }
   const data = await registry(prisma)
   if (
     id &&
@@ -50,6 +57,7 @@ export default async function Page({
     <Workspace
       key={[path, id, q, filter].join('/')}
       {...{ section, view, id, data, admin, plan, changes, q, filter }}
+      sourcePanel={id && section === 'assets' ? <SourcePanel deviceId={id} /> : null}
       user={actor.id}
     />
   )

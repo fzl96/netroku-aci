@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { notFound, redirect } from 'next/navigation'
 import { SourcePanel } from '@/components/inventory/discovered/source-panel'
 import { InventoryReadError } from '@/lib/inventory/errors'
-import { getDeviceById, type SafeDeviceDetail } from '@/lib/inventory/devices/query'
+import { getMergedAsset, getDeviceById, type SafeDeviceDetail } from '@/lib/inventory/devices/query'
 import { cn } from '@/lib/utils'
 import { DetailSection } from './detail-section'
 import { DevicesRegionError } from './devices-region-error'
@@ -233,6 +233,8 @@ export async function DeviceDetailShell({ idPromise }: { idPromise: Promise<stri
     console.error('[inventory] failed to load device', error)
     return <DevicesRegionError message="Could not load this device" />
   }
+  const merged = await getMergedAsset(id)
+  if (merged) redirect('/inventory/assets/' + merged.survivor)
   if (!device) notFound()
 
   const updatedAt = new Date(device.updatedAt)

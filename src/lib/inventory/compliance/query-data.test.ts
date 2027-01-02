@@ -54,6 +54,7 @@ const stacks = [
 let rawReads: string[] = []
 let writes = 0
 const db = {
+  $queryRaw: async () => [],
   device: {
     findMany: async (args: { where: { deviceStackId: null } }) =>
       allDevices.filter((device) => device.deviceStackId === args.where.deviceStackId),

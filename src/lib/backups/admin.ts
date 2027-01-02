@@ -161,7 +161,7 @@ export async function administration() {
       >`SELECT id,name || ' / ' || coalesce("serialNumber",'Unverified') name,'asset' AS kind FROM device WHERE device_stack_id IS NULL UNION ALL SELECT id,name,'stack' FROM device_stack s WHERE EXISTS(SELECT FROM device WHERE device_stack_id=s.id) ORDER BY name`,
       prisma.$queryRaw<
         { name: string; sync: string }[]
-      >`SELECT name,sync FROM backups.capture WHERE sync IN ('conflict','unlinked','pending') AND removed IS NULL ORDER BY collected DESC LIMIT 20`,
+      >`SELECT name,sync FROM backups.capture WHERE sync IN ('conflict','unlinked','pending','unverified') AND removed IS NULL ORDER BY collected DESC LIMIT 20`,
     ])
   return {
     devices,

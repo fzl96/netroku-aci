@@ -349,6 +349,17 @@ export const INVENTORY_NAV: NavSection[] = [
         label: 'Compliance',
         icon: <IconClipboardCheck size={15} />,
       },
+      {
+        href: '/inventory/health',
+        label: 'Inventory Health',
+        icon: <IconClipboardCheck size={15} />,
+      },
+      {
+        href: '/inventory/review',
+        label: 'Merges & Replacements',
+        adminOnly: true,
+        icon: <IconHistory size={15} />,
+      },
       { href: '/inventory/activity', label: 'Activity History', icon: <IconHistory size={15} /> },
       {
         href: '/inventory/migration',
@@ -362,7 +373,7 @@ export const INVENTORY_NAV: NavSection[] = [
     group: 'Related',
     items: [
       { href: '/inventory/warehouse', label: 'Warehouse Stock', icon: <IconBoxSeam size={15} /> },
-      { href: '/inventory/devices', label: 'Device Directory', icon: <IconServer size={15} /> },
+
       ...ACI_NAV[0].items.filter((i) => i.href !== '/inventory'),
     ],
   },

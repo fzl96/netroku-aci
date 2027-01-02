@@ -82,6 +82,25 @@ async function saveAsset(tx: Tx, a: z.infer<typeof asset>, id: string) {
 }
 
 async function saveManaged(tx: Tx, m: z.infer<typeof managed>, id: string) {
+  if (m.id) {
+    const [active] = await tx.$queryRaw<
+      { services: boolean; reserved: boolean }[]
+    >`SELECT EXISTS(SELECT FROM inventory.relationship WHERE managed=${id}) services, EXISTS(SELECT FROM inventory.replacement WHERE managed=${id} AND state='Approved') reserved`
+    ensure(!active.reserved, 'Resolve approved replacements before changing this device.')
+    if (active.services) {
+      const [removed] = await tx.$queryRaw<
+        { asset: string }[]
+      >`SELECT asset FROM inventory.assignment WHERE managed=${id} AND ended IS NULL AND NOT(asset=ANY(${m.members.map((row) => row.asset)}::text[])) LIMIT 1`
+      ensure(
+        !removed,
+        'Use a reviewed replacement or unlink collection sources before removing hardware.',
+      )
+    }
+    ensure(
+      !active.services || m.status !== 'DECOMMISSIONED',
+      'Unlink live sources before decommissioning.',
+    )
+  }
   const ending = m.status === 'DECOMMISSIONED'
   const members = ending ? [] : m.members
   ensure(

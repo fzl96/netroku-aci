@@ -87,7 +87,7 @@ export async function registry(db: Tx) {
  EXISTS(SELECT FROM inventory.assignment h WHERE h.asset=d.id) AS "assignedBefore",
  a.managed,d."updatedAt"::text AS updated FROM device d
  LEFT JOIN inventory_source s ON s."deviceId"=d.id
- LEFT JOIN inventory.assignment a ON a.asset=d.id AND a.ended IS NULL ORDER BY asset_no`,
+ LEFT JOIN inventory.assignment a ON a.asset=d.id AND a.ended IS NULL WHERE NOT EXISTS(SELECT FROM inventory.redirect WHERE entity='device' AND old_id=d.id) ORDER BY asset_no`,
     db.$queryRaw<
       Managed[]
     >`SELECT m.id,m.name,m.kind,host(m.ip) ip,m.zone,m.status,m.platform,m.updated::text,
@@ -95,7 +95,7 @@ export async function registry(db: Tx) {
  coalesce(jsonb_agg(jsonb_build_object('asset',a.asset,'member',a.member) ORDER BY a.member)
  FILTER (WHERE a.asset IS NOT NULL),'[]') members
  FROM inventory.managed m LEFT JOIN inventory.assignment a ON a.managed=m.id AND a.ended IS NULL
- LEFT JOIN device d ON d.id=a.asset GROUP BY m.id ORDER BY m.name,m.id`,
+ LEFT JOIN device d ON d.id=a.asset WHERE NOT EXISTS(SELECT FROM inventory.redirect WHERE entity='managed' AND old_id=m.id) GROUP BY m.id ORDER BY m.name,m.id`,
     db.$queryRaw<
       Site[]
     >`SELECT id,name,classification,code,city,region,address,latitude,longitude,"updatedAt"::text AS updated FROM site ORDER BY name,id`,
@@ -205,16 +205,18 @@ export async function history(tx: Tx, entity: string, id: string) {
       after: Record<string, unknown> | null
     }[]
   >`
+ WITH ids AS (SELECT ${id}::text AS value UNION SELECT old_id FROM inventory.redirect WHERE entity=${entity} AND survivor=${id})
  SELECT at::text,actor,source,entity,target,reason,ticket,previous AS before,current_value AS after
- FROM inventory.event WHERE ${!id} OR (entity=${entity} AND target=${id}) OR
- (entity='assignment' AND ((${entity}='managed' AND target=${id}) OR
- (${entity}='device' AND current_value->>'asset'=${id}))) ORDER BY id DESC LIMIT 200`
+ FROM inventory.event WHERE ${!id} OR (entity=${entity} AND target IN(SELECT value FROM ids)) OR (entity='redirect' AND target=${id} AND current_value->>'entity'=${entity}) OR
+ (${entity}='managed' AND entity IN ('relationship','replacement','capture_owner') AND target IN(SELECT value FROM ids)) OR
+ (entity='assignment' AND ((${entity}='managed' AND target IN(SELECT value FROM ids)) OR
+ (${entity}='device' AND current_value->>'asset' IN(SELECT value FROM ids)))) ORDER BY id DESC LIMIT 200`
   const periods =
     entity === 'managed'
       ? await tx.$queryRaw<
           { name: string; ip: string | null; zone: string; started: string; ended: string | null }[]
         >`
- SELECT name,host(ip) ip,zone,started::text,ended::text FROM inventory.identity_period WHERE managed=${id} ORDER BY id DESC`
+ SELECT name,host(ip) ip,zone,started::text,ended::text FROM inventory.identity_period WHERE managed=${id} OR managed IN(SELECT old_id FROM inventory.redirect WHERE entity='managed' AND survivor=${id}) ORDER BY id DESC`
       : []
   const assignments =
     id && (entity === 'device' || entity === 'managed')
@@ -227,7 +229,27 @@ export async function history(tx: Tx, entity: string, id: string) {
             ended: string | null
           }[]
         >`SELECT asset,managed,member,started::text,ended::text FROM inventory.assignment
- WHERE (${entity}='device' AND asset=${id}) OR (${entity}='managed' AND managed=${id}) ORDER BY id DESC`
+ WHERE (${entity}='device' AND asset=${id}) OR (${entity}='managed' AND managed=${id}) OR CASE WHEN ${entity}='managed' THEN managed ELSE asset END IN(SELECT old_id FROM inventory.redirect WHERE entity=${entity} AND survivor=${id}) ORDER BY id DESC`
       : []
-  return { events, periods, assignments }
+  const links =
+    entity === 'managed'
+      ? await tx.$queryRaw<
+          { kind: string; ref: string; name: string; basis: string }[]
+        >`SELECT r.kind,r.ref,coalesce(e.name,'Disconnected') name,r.basis FROM inventory.relationship r LEFT JOIN inventory.evidence e USING(kind,ref) WHERE r.managed=${id} ORDER BY r.kind,r.ref`
+      : []
+  const observations =
+    entity === 'managed'
+      ? await tx.$queryRaw<
+          { feature: string; at: string; hardware: string | null; samples: number }[]
+        >`
+ SELECT c.feature::text,(c."collectedAt" AT TIME ZONE 'UTC')::text AS at,c.samples,
+ (SELECT string_agg(coalesce(d."serialNumber",'NET-'||d.asset_no::text),', ' ORDER BY a.member)
+ FROM inventory.assignment a JOIN device d ON d.id=a.asset WHERE a.managed=p.managed
+ AND a.started<=c."collectedAt" AT TIME ZONE 'UTC' AND (a.ended IS NULL OR a.ended>c."collectedAt" AT TIME ZONE 'UTC')) hardware
+ FROM inventory.legacy_period p JOIN legacy_ingest_receipt c ON c."deviceId"=p.ref
+ AND c."collectedAt">=p.started AT TIME ZONE 'UTC' AND (p.ended IS NULL OR c."collectedAt"<p.ended AT TIME ZONE 'UTC')
+ WHERE p.managed=${id} OR p.managed IN(SELECT old_id FROM inventory.redirect WHERE entity='managed' AND survivor=${id})
+ ORDER BY c."collectedAt" DESC,c.id DESC LIMIT 10`
+      : []
+  return { events, periods, assignments, links, observations }
 }

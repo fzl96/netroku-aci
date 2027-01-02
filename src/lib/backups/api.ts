@@ -23,6 +23,7 @@ async function dispatch(req: Request, path: string[], admin: boolean, audit: { t
           .int()
           .nonnegative()
           .parse(params.get('offset') ?? 0),
+        id.nullable().parse(params.get('managed')),
       )
     if (area === 'admin' && path.length === 1) return administration()
     if (area === 'devices' && path.length === 3 && action === 'latest')

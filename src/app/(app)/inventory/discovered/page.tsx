@@ -1,3 +1,4 @@
+import { Reconciliation, Tabs } from '@/components/inventory/reconciliation/shell'
 import { Suspense } from 'react'
 import { getDiscoveredDevices } from '@/lib/inventory/sources/query'
 import { DiscoveryClient } from '@/components/inventory/discovered/discovery-client'
@@ -12,8 +13,24 @@ async function Results({
   const input = Object.fromEntries(
     Object.entries(raw).map(([k, v]) => [k, Array.isArray(v) ? v[0] : v]),
   )
+  if (!input.kind && !input.group && !input.linked && !input.assetq)
+    return (
+      <Reconciliation
+        section={input.view === 'history' ? 'history' : 'live'}
+        q={input.q}
+        from={input.from}
+        through={input.through}
+      />
+    )
   const data = await getDiscoveredDevices(input)
-  return <DiscoveryClient data={data} />
+  return (
+    <>
+      <div className="px-4 md:px-8">
+        <Tabs section="hardware" />
+      </div>
+      <DiscoveryClient data={data} />
+    </>
+  )
 }
 export default function Page({
   searchParams,

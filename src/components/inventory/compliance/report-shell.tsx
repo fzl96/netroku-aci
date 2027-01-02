@@ -159,10 +159,10 @@ async function ReportContent({ paramsPromise }: { paramsPromise: Promise<ReportP
                   className="border-b border-border-faint last:border-0"
                 >
                   <th scope="row" className="min-w-48 px-4 py-4 text-left align-top font-normal">
-                    {row.kind === 'device' ? (
+                    {row.managed || row.kind === 'device' ? (
                       <Link
                         className="font-semibold text-foreground hover:underline"
-                        href={`/inventory/devices/${row.id}`}
+                        href={`/inventory/${row.managed ? 'managed' : 'assets'}/${row.id}`}
                       >
                         {row.name}
                       </Link>
@@ -176,7 +176,7 @@ async function ReportContent({ paramsPromise }: { paramsPromise: Promise<ReportP
                           {row.members.map((member) => (
                             <li key={member.id}>
                               <Link
-                                href={`/inventory/devices/${member.id}`}
+                                href={`/inventory/assets/${member.id}`}
                                 className="hover:underline"
                               >
                                 {member.name}

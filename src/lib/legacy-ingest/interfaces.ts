@@ -24,6 +24,12 @@ export async function applyLegacyInterfaces(
   }
   const rows = Array.from(deduped, ([ifNameKey, row]) => ({ ifNameKey, row }))
 
+  const [boundary] = await tx.$queryRaw<
+    { since: Date | null }[]
+  >`SELECT max(r.completed) since FROM inventory.replacement r
+ WHERE r.state='Completed' AND (EXISTS(SELECT FROM inventory.relationship l WHERE l.managed=r.managed AND l.kind='LEGACY' AND l.ref=${deviceId})
+ OR EXISTS(SELECT FROM inventory_source s JOIN inventory.assignment a ON a.managed=r.managed AND a.ended IS NULL JOIN device d ON d.id=a.asset
+ WHERE s."legacyDeviceId"=${deviceId} AND (s."deviceId"=d.id OR s."deviceStackId"=d.device_stack_id)))`
   const existingRows = await tx.legacyInterfaceSnapshot.findMany({
     where: { deviceId },
     select: { id: true, ifNameKey: true },
@@ -67,7 +73,10 @@ export async function applyLegacyInterfaces(
       select: { id: true, ifNameKey: true },
     })
     const previous = await tx.legacyInterfaceSample.findFirst({
-      where: { interfaceId: snapshot.id },
+      where: {
+        interfaceId: snapshot.id,
+        ...(boundary?.since ? { collectedAt: { gte: boundary.since, lt: collectedAt } } : {}),
+      },
       orderBy: { collectedAt: 'desc' },
       select: { inputErrors: true, outputErrors: true, crcErrors: true },
     })

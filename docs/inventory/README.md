@@ -39,3 +39,21 @@ Spare 1,Switch,Cisco,C9300,,SPARE,Head Office,Shelf 3
 ```
 
 Each file can contain up to 2,000 rows. Split large files into smaller batches when prompted. Existing collector settings and historical backup ownership remain unchanged.
+
+## Reconcile existing devices
+
+1. Start with **Migration** to group known hardware into managed devices. Use **Discovered Devices → Hardware sources** to link ACI and Legacy observations to equipment. A hardware link gives that source authority over technical observations. Additional collection links do not grant write access to the hardware.
+2. Open **Discovered Devices → Collection links**. Review the source, observed serial, proposed owner and reason. **Ready** links existing records. **Create** proposes a standalone managed identity for an unambiguous operational target. Matching Legacy and Backup targets share one new identity. Use the source, search and status filters to limit the batch. Confirm the counts across all filtered pages and supply a reason. Apply up to 10,000 rows at a time.
+3. Resolve **Review** rows individually. Correct conflicting hardware links before assigning a managed device. Use **Unlink evidence** to correct a managed link. The primary hardware source and existing captures remain intact. Manage the hardware source separately on its asset page.
+4. Review **Historical backups** separately. Each row represents a group of captures. Use the inclusive Jakarta date range to separate different owners of a reused name. A date-only capture needs an identity valid for that entire day. When the collection predates Inventory history, verify the owner manually. An unknown physical assignment stays unknown. Confirmed captures leave this queue and appear in **Managed device → Backup history**.
+5. Open **Inventory Health** for missing identities, sites, duplicate candidates, operational coverage gaps, ownership issues and lifecycle risks. Coverage describes linked sources. Check the relevant collector for successful runs. An active managed device without hardware can still have a collection link. Spare equipment does not need an IP.
+
+Signed-in users can inspect the results. Only administrators can change ownership, merge or authorize a replacement. The original device URLs still work. Use **All Assets** for placement and source details and **All Devices** for operational identity, collection links, recent Legacy observations, compliance and backup history.
+
+## Merge or replace
+
+Under **Merges & Replacements**, choose the duplicate and the survivor. Preview the differences and affected references. The survivor retains its descriptive fields. Missing physical serials, tags and sites can transfer, as can a missing managed IP. Resolve blockers before confirming. The previous ID redirects to the survivor and remains in history. A repeated hostname alone does not establish that two devices are duplicates.
+
+For different hardware, choose the current managed device and member, a compatible unracked spare with a unique serial, an installation window and an explicit outgoing status. Enter the window in the browser's local time. Approving reserves the spare. A fresh in-window observation of the authorized serial from the primary standalone Legacy source can complete the change. Otherwise confirm the observed member and serial manually. Stack replacements always need that confirmation. Cancel expired approvals to release reserved spares.
+
+Completion moves the slot, rack placement and applicable live links. Verify the outgoing equipment's actual storage location and update its asset record. Earlier captures retain their hardware attribution. Interface error counters start a new comparison period. Unresolved identities and archive imports do not supply current compliance configuration.

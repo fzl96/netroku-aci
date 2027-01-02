@@ -284,6 +284,16 @@ export async function getDeviceExportData(
   })
 }
 
+export async function getMergedAsset(id: string) {
+  await authorizeInventoryRead()
+  return readInventoryData(async () => {
+    const [merged] = await prisma.$queryRaw<
+      { survivor: string }[]
+    >`SELECT survivor FROM inventory.redirect WHERE entity='device' AND old_id=${id}`
+    return merged
+  })
+}
+
 /** Wrapped in React `cache()` so a detail page's `generateMetadata` and its
  *  render both resolving the same id within one request share this read. */
 export const getDeviceById = cache(async (id: string): Promise<SafeDeviceDetail | null> => {

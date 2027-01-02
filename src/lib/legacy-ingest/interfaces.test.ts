@@ -46,6 +46,7 @@ describe('applyLegacyInterfaces', () => {
   it('upserts snapshots, clears omitted rows, and appends counter samples', async () => {
     const calls: Record<string, unknown>[] = []
     const tx = {
+      $queryRaw: async () => [],
       legacyInterfaceSnapshot: {
         findMany: async () => [
           { id: 'if-existing', ifNameKey: 'gigabitethernet1/0/1' },
@@ -73,7 +74,7 @@ describe('applyLegacyInterfaces', () => {
 
     const counts = await applyLegacyInterfaces(
       {
-        tx,
+        tx: tx as unknown as Parameters<typeof applyLegacyInterfaces>[0]['tx'],
         deviceId: 'device-1',
         receiptId: 'receipt-1',
         collectedAt: new Date(basePayload.collected_at),
@@ -92,6 +93,7 @@ describe('applyLegacyInterfaces', () => {
   it('deduplicates interface names case-insensitively', async () => {
     let upserts = 0
     const tx = {
+      $queryRaw: async () => [],
       legacyInterfaceSnapshot: {
         findMany: async () => [],
         upsert: async () => {
@@ -108,7 +110,7 @@ describe('applyLegacyInterfaces', () => {
     }
     await applyLegacyInterfaces(
       {
-        tx,
+        tx: tx as unknown as Parameters<typeof applyLegacyInterfaces>[0]['tx'],
         deviceId: 'd1',
         receiptId: 'r1',
         collectedAt: new Date(),

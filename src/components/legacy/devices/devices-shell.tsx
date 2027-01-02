@@ -1,3 +1,4 @@
+import { getSession } from '@/lib/auth'
 import { Suspense } from 'react'
 import { LegacyPageShell } from '@/components/legacy/legacy-page-shell'
 import type { LegacyDevicePageParams } from '@/lib/legacy/devices/params'
@@ -48,13 +49,12 @@ async function loadResults(
   }
 }
 
-export function LegacyDevicesShell({
+export async function LegacyDevicesShell({
   paramsPromise,
-  canManage,
 }: {
   paramsPromise: Promise<LegacyDevicePageParams>
-  canManage: boolean
 }) {
+  const canManage = (await getSession())?.user.role === 'admin'
   const summaryPromise = getLegacyDeviceSummary()
   const filtersPromise = loadFilters(paramsPromise)
   const resultsPromise = loadResults(paramsPromise)

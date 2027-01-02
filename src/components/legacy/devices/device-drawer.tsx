@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Button } from '@/components/ui/button'
@@ -75,6 +76,18 @@ export function LegacyDeviceDrawer({
             </div>
           ))}
         </dl>
+        {device && (
+          <Link
+            className="mx-4 text-sm font-medium text-primary hover:underline"
+            href={
+              device.managed
+                ? '/inventory/managed/' + device.managed
+                : '/inventory/discovered?view=live&q=' + encodeURIComponent(device.hostname)
+            }
+          >
+            {device.managed ? 'Open managed device' : 'Review Inventory matches'} →
+          </Link>
+        )}
         {canManage && device?.collection && (
           <DeviceCollectionToggle
             key={`${device.id}:${device.collection.enabled}`}

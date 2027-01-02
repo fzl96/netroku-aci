@@ -29,7 +29,20 @@ export async function applyJob(tx: Prisma.TransactionClient, job: InventoryRecon
       }
       if (!conflict && observation.present) {
         const patch = technicalPatch(source.device, observation)
-        didChange = Object.keys(patch).length > 0
+        const [assigned] = await tx.$queryRaw<
+          { managed: string }[]
+        >`SELECT managed FROM inventory.assignment WHERE asset=${source.device.id} AND ended IS NULL`
+        if (assigned) {
+          delete patch.name
+          if (
+            patch.model &&
+            source.device.model.trim() &&
+            source.device.model.trim().toLowerCase() !== patch.model.trim().toLowerCase()
+          ) {
+            conflict = 'Reported model differs from assigned hardware. Review the technical source.'
+          }
+        }
+        didChange = !conflict && Object.keys(patch).length > 0
         if (didChange) await tx.device.update({ where: { id: source.device.id }, data: patch })
       }
     } else if (source.deviceStack && !conflict && observation.present) {

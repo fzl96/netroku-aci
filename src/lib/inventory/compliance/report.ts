@@ -1,7 +1,10 @@
 import type { ServiceResult } from './evaluate'
 
-export type ConfigMetadata = { id: string; platform: string; collectedAt: Date }
+export type ConfigMetadata = { backup?: boolean; id: string; platform: string; collectedAt: Date }
 export type ComplianceTarget = {
+  managed?: boolean
+  hidden?: boolean
+  unverified?: boolean
   id: string
   kind: 'device' | 'stack'
   name: string

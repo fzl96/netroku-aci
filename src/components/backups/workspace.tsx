@@ -18,16 +18,18 @@ const captured = (row: Pick<Selection, 'archive_date' | 'collected'>) =>
 const time = (r: Selection) => r.command + ' · ' + captured(r)
 
 export function BackupWorkspace({ admin, owner }: { admin: boolean; owner?: string }) {
-  const [tab, select] = useState('Devices')
+  const [managed, setManaged] = useState(owner?.startsWith('managed:') ? owner.slice(8) : undefined)
+  const [tab, select] = useState(managed ? 'History' : 'Devices')
   const [refresh, reload] = useState(0)
   const [device, choose] = useState('')
-  const [filter, filterBy] = useState(owner)
+  const [filter, filterBy] = useState(managed ? undefined : owner)
   const [focus, inspect] = useState<Selection>()
   const [left, pin] = useState<Selection>()
   const [query, find] = useState('')
   const [changed, onlyChanges] = useState(false)
   const [offset, page] = useState(0)
   function go(next: string, key = '') {
+    if (next !== 'History') setManaged(undefined)
     select(next)
     choose(key)
     page(0)
@@ -200,6 +202,7 @@ export function BackupWorkspace({ admin, owner }: { admin: boolean; owner?: stri
                     </Button>
                     <select
                       aria-label="Device history"
+                      disabled={!!managed}
                       className={SELECT_CLS + ' max-w-xs'}
                       value={device}
                       onChange={(e) => go('History', e.target.value)}
@@ -212,6 +215,17 @@ export function BackupWorkspace({ admin, owner }: { admin: boolean; owner?: stri
                       ))}
                     </select>
                   </div>
+                  {managed && (
+                    <button
+                      className={link}
+                      onClick={() => {
+                        setManaged(undefined)
+                        page(0)
+                      }}
+                    >
+                      Clear managed device filter
+                    </button>
+                  )}
                   {selected && selected.platform !== 'apic' && (
                     <details className="rounded-xl border border-border p-4" open>
                       <summary className="mb-2 cursor-pointer font-medium">
@@ -225,7 +239,12 @@ export function BackupWorkspace({ admin, owner }: { admin: boolean; owner?: stri
                     </details>
                   )}
                   <Load<CaptureRow[]>
-                    path={'runs?offset=' + offset + (device ? '&device=' + device : '')}
+                    path={
+                      'runs?offset=' +
+                      offset +
+                      (device ? '&device=' + device : '') +
+                      (managed ? '&managed=' + encodeURIComponent(managed) : '')
+                    }
                   >
                     {(captures) => (
                       <>
@@ -313,6 +332,11 @@ function Capture({
         <span>
           {c.profile} v{c.version}
         </span>
+        {c.managed && (
+          <a className={link} href={'/inventory/managed/' + c.managed}>
+            {c.managed_name} · {c.hardware || 'Hardware unknown'}
+          </a>
+        )}
         <Status value={c.status} />
         <div className="ml-auto flex items-center gap-2">
           {(!apic || admin) && c.status !== 'unreachable' && !(apic && c.partial) && (

@@ -142,6 +142,10 @@ export async function linkInventorySource(input: LinkInput) {
           'Source and inventory serials differ. Resolve physical identity before linking.',
         )
       const patch = technicalPatch(device, observation)
+      const [assigned] = await tx.$queryRaw<
+        { managed: string }[]
+      >`SELECT managed FROM inventory.assignment WHERE asset=${device.id} AND ended IS NULL`
+      if (assigned) delete patch.name
       if (Object.keys(patch).length)
         await tx.device.update({ where: { id: device.id }, data: patch })
       deviceId = device.id
@@ -204,6 +208,16 @@ export async function linkInventorySource(input: LinkInput) {
         },
       })
     }
+    const [mismatch] = (await tx.$queryRaw`SELECT r.managed FROM inventory.relationship r
+ JOIN device d ON d.id=${deviceId} OR d.device_stack_id=${stackId}
+ LEFT JOIN inventory.assignment a ON a.asset=d.id AND a.ended IS NULL
+ WHERE r.kind=${data.kind} AND r.ref=${data.sourceId} AND r.managed IS DISTINCT FROM a.managed LIMIT 1`) as {
+      managed: string
+    }[]
+    if (mismatch)
+      throw new Error(
+        'Assign this hardware to the linked managed device or resolve its collection link first.',
+      )
     const link = await tx.inventorySource.create({
       data: {
         deviceId,

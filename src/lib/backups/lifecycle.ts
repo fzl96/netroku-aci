@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma'
+import { serialKey } from '@/lib/inventory/sources/identity'
 import { lockInventory } from '@/lib/inventory/sources/locking'
 import { check, unpack, type Stored } from './storage'
 
@@ -46,7 +47,7 @@ export async function syncPending() {
     >`SELECT DISTINCT ON (c.id) c.id,c.serial,c.owner,c.platform,c.collected,d.asset,d.stack,d.serial AS linked,b.hash,b.payload
  FROM backups.capture c JOIN backups.device d ON d.id=c.device
  JOIN backups.result r ON r.capture=c.id AND r.collected=c.collected
- JOIN backups.content b ON b.hash=r.hash WHERE c.sync='pending' AND r.command='show run' AND r.status='success'
+ JOIN backups.content b ON b.hash=r.hash WHERE c.sync='pending' AND NOT d.archive AND c.archive_path IS NULL AND r.command='show run' AND r.status='success'
  ORDER BY c.id,r.ordinal DESC LIMIT 20`
     for (const row of rows) {
       const { id, asset, stack, serial, linked, collected, platform } = row
@@ -59,9 +60,10 @@ export async function syncPending() {
             !device.deviceStackId &&
             linked !== null &&
             linked === device.serialNumber &&
-            (!serial || serial.toLowerCase() === linked.toLowerCase())
+            serialKey(serial) !== null &&
+            serialKey(serial) === serialKey(linked)
           : await tx.device.count({ where: { deviceStackId: stack } })
-        outcome = 'conflict'
+        outcome = asset && !serialKey(serial) ? 'unverified' : 'conflict'
         if (valid && row.owner === (asset ?? stack)) {
           const existing = await tx.inventoryConfig.findUnique({ where: owner })
           const rawConfig = (await unpack(row)).toString()
