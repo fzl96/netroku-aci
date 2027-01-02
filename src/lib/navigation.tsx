@@ -350,6 +350,12 @@ export const INVENTORY_NAV: NavSection[] = [
         icon: <IconClipboardCheck size={15} />,
       },
       {
+        href: '/inventory/collection',
+        label: 'Collection',
+        adminOnly: true,
+        icon: <IconRouter size={15} />,
+      },
+      {
         href: '/inventory/health',
         label: 'Inventory Health',
         icon: <IconClipboardCheck size={15} />,

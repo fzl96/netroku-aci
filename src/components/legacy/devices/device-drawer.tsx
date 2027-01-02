@@ -88,7 +88,15 @@ export function LegacyDeviceDrawer({
             {device.managed ? 'Open managed device' : 'Review Inventory matches'} →
           </Link>
         )}
-        {canManage && device?.collection && (
+        {canManage && device?.managed && (
+          <Link
+            href={'/inventory/collection?device=' + encodeURIComponent(device.managed)}
+            className="mx-4 text-sm font-medium text-primary hover:underline"
+          >
+            {device.enrolled ? 'Manage collection' : 'Enroll from Inventory'} →
+          </Link>
+        )}
+        {canManage && device?.collection && !device.enrolled && (
           <DeviceCollectionToggle
             key={`${device.id}:${device.collection.enabled}`}
             deviceId={device.id}

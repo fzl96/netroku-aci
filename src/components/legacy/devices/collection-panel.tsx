@@ -1,4 +1,5 @@
 'use client'
+import Link from 'next/link'
 
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
@@ -110,6 +111,12 @@ export function LegacyCollectionPanel() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Link
+            href="/inventory/collection?service=legacy"
+            className="self-center text-sm font-medium text-primary hover:underline"
+          >
+            Enroll from Inventory
+          </Link>
           <LegacyCollectionUpload
             kind="devices"
             onApplied={(next) => {

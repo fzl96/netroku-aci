@@ -1,3 +1,4 @@
+import { dispatch, logins } from '@/lib/inventory/collection/bridge'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
@@ -51,10 +52,11 @@ export async function manage(action: string, input: unknown) {
   }
   if (action === 'manual') {
     const { schedule } = z.object({ schedule: id }).parse(input)
+    check(!schedule.startsWith('inventory-'), 'Manage Inventory schedules in Inventory', 409)
     const queued = await prisma.$executeRaw`UPDATE backups.schedule s SET manual=${randomUUID()}
  WHERE s.id=${schedule} AND manual IS NULL AND EXISTS(
  SELECT FROM backups.membership m JOIN backups.device d ON d.id=m.device JOIN backups.profile p ON p.platform=d.platform
- WHERE m.group_name=s.group_name AND p.id=s.profile)`
+ WHERE m.group_name=s.group_name AND p.id=s.profile AND NOT EXISTS(SELECT FROM collection.enrollment e WHERE e.service<>'legacy' AND e.ref=d.id))`
     check(queued, 'No matching devices or already queued', 409)
   } else if (action === 'device') {
     const d = device.parse(input)
@@ -82,6 +84,10 @@ export async function manage(action: string, input: unknown) {
       const [existing] = await tx.$queryRaw<
         DevicePlan[]
       >`SELECT credentials,platform,host(ip) AS ip FROM backups.device WHERE id=${key} FOR UPDATE`
+      const [bound] = await tx.$queryRaw<
+        { ref: string }[]
+      >`SELECT ref FROM collection.enrollment WHERE service<>'legacy' AND ref=${key}`
+      check(!bound, 'Manage this target in Inventory', 409)
       check(!existing || existing.platform === d.platform, 'Platform cannot change')
       check(encrypted || existing?.ip === d.ip, 'Enter credentials for this address')
       await tx.$executeRaw`INSERT INTO backups.device(id,name,site,ip,platform,credentials,asset,stack,serial)
@@ -109,11 +115,12 @@ export async function manage(action: string, input: unknown) {
     await prisma.$executeRaw`INSERT INTO backups.profile SELECT ${randomUUID()},${p.name},coalesce(max(version),0)+1,${p.platform},${p.commands}::text[],${p.exclusions}::text[] FROM backups.profile WHERE name=${p.name}`
   } else if (action === 'schedule') {
     const s = schedule.parse(input)
+    check(!s.id?.startsWith('inventory-'), 'Reserved Inventory schedule', 409)
     check(!s.profile.startsWith('archive-'), 'Historical profiles cannot be scheduled')
     if (s.enabled) {
       const matches =
         await prisma.$queryRaw`SELECT 1 FROM backups.membership m JOIN backups.device d ON d.id=m.device JOIN backups.profile p ON p.platform=d.platform
-      WHERE m.group_name=${s.group_name} AND p.id=${s.profile} LIMIT 1`
+      WHERE m.group_name=${s.group_name} AND p.id=${s.profile} AND NOT EXISTS(SELECT FROM collection.enrollment e WHERE e.service<>'legacy' AND e.ref=d.id) LIMIT 1`
       check(
         Array.isArray(matches) && matches.length,
         'No devices in this group match the selected platform',
@@ -136,11 +143,13 @@ export async function administration() {
     await Promise.all([
       prisma.$queryRaw<
         (Target & { groups: string[] })[]
-      >`SELECT d.id,d.name,d.site,host(d.ip) ip,d.platform,d.asset,d.stack,d.serial,array_agg(m.group_name ORDER BY m.group_name) groups FROM backups.device d JOIN backups.membership m ON m.device=d.id GROUP BY d.id ORDER BY d.name`,
+      >`SELECT d.id,d.name,d.site,host(d.ip) ip,d.platform,d.asset,d.stack,d.serial,array_agg(m.group_name ORDER BY m.group_name) groups FROM backups.device d JOIN backups.membership m ON m.device=d.id WHERE NOT EXISTS(SELECT FROM collection.enrollment e WHERE e.service<>'legacy' AND e.ref=d.id) GROUP BY d.id ORDER BY d.name`,
       prisma.$queryRaw<
         Profile[]
       >`SELECT * FROM backups.profile WHERE platform<>'archive' ORDER BY name,version DESC`,
-      prisma.$queryRaw<Schedule[]>`SELECT * FROM backups.schedule ORDER BY group_name,id`,
+      prisma.$queryRaw<
+        Schedule[]
+      >`SELECT * FROM backups.schedule WHERE id NOT LIKE 'inventory-%' ORDER BY group_name,id`,
       prisma.$queryRaw<
         { category: string; days: number | null }[]
       >`SELECT * FROM backups.retention ORDER BY category`,
@@ -178,23 +187,51 @@ export async function administration() {
 }
 
 export async function plan() {
-  const schedules = await prisma.$queryRaw<
-    (Schedule & { commands: string[]; platform: string })[]
-  >`SELECT s.*,p.commands,p.platform FROM backups.schedule s JOIN backups.profile p ON p.id=s.profile WHERE s.enabled OR s.manual IS NOT NULL`
-  return Promise.all(
-    schedules.map(async (s) => {
-      const devices = await prisma.$queryRaw<
-        DevicePlan[]
-      >`SELECT d.id,d.name,d.site,host(d.ip) ip,d.platform,d.credentials,d.asset,d.stack,d.serial FROM backups.device d JOIN backups.membership m ON m.device=d.id WHERE m.group_name=${s.group_name} AND d.platform=${s.platform} ORDER BY d.id`
-      return {
-        ...s,
-        devices: await Promise.all(
-          devices.map(async (d) => ({
-            ...d,
-            credentials: JSON.parse((await open(d.credentials, 'credentials:' + d.id)).toString()),
-          })),
-        ),
-      }
-    }),
+  return prisma.$transaction(
+    async (tx) => {
+      const { excluded, grants } = await dispatch(tx, false)
+      const schedules = await tx.$queryRaw<
+        (Schedule & { commands: string[]; platform: string })[]
+      >`SELECT s.*,p.commands,p.platform FROM backups.schedule s JOIN backups.profile p ON p.id=s.profile WHERE s.enabled OR s.manual IS NOT NULL`
+      const approved = [...grants.values()].flat()
+      const credentials = await logins(
+        tx,
+        approved.map((t) => t.credential),
+      )
+      const active = approved.length
+        ? await tx.$queryRaw<
+            Target[]
+          >`SELECT id,name,site,host(ip) ip,platform,asset,stack,serial FROM backups.device WHERE NOT archive AND id=ANY(${[...new Set(approved.map((t) => t.ref))]}::text[]) ORDER BY id`
+        : []
+      const targets = new Map(active.map((t) => [t.id, t]))
+      return Promise.all(
+        schedules.map(async (s) => {
+          if (s.id.startsWith('inventory-')) {
+            const devices = (grants.get(s.id) ?? []).flatMap((g) => {
+              const target = targets.get(g.ref)
+              return target?.platform === s.platform
+                ? [{ ...target, credentials: credentials.get(g.credential)! }]
+                : []
+            })
+            return { ...s, devices }
+          }
+          const devices = await tx.$queryRaw<
+            DevicePlan[]
+          >`SELECT d.id,d.name,d.site,host(d.ip) ip,d.platform,d.credentials,d.asset,d.stack,d.serial FROM backups.device d JOIN backups.membership m ON m.device=d.id WHERE m.group_name=${s.group_name} AND d.platform=${s.platform} AND NOT d.archive AND NOT(d.id=ANY(${excluded}::text[])) ORDER BY d.id`
+          return {
+            ...s,
+            devices: await Promise.all(
+              devices.map(async (d) => ({
+                ...d,
+                credentials: JSON.parse(
+                  (await open(d.credentials, 'credentials:' + d.id)).toString(),
+                ),
+              })),
+            ),
+          }
+        }),
+      )
+    },
+    { isolationLevel: 'RepeatableRead', timeout: 30000 },
   )
 }

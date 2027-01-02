@@ -140,9 +140,20 @@ async function saveManaged(tx: Tx, m: z.infer<typeof managed>, id: string) {
       'Keep the existing stack together. Review its members before assigning hardware.',
     )
   }
+  const [current] = m.id
+    ? await tx.$queryRaw<
+        { zone: string; changed: boolean; bound: boolean }[]
+      >`SELECT zone,ip IS DISTINCT FROM ${m.ip}::inet AS changed, EXISTS(SELECT FROM collection.enrollment WHERE managed=${id}) AS bound FROM inventory.managed WHERE id=${id}`
+    : []
+  ensure(!current || !m.zone || current.zone === m.zone, 'Use Collection to preview a zone move.')
+  ensure(
+    !current?.bound || (!current.changed && !ending),
+    'Use Collection to move addresses or release enrollment before decommissioning.',
+  )
+  const zone = current?.zone ?? m.zone ?? 'default'
   const [taken] = await tx.$queryRaw<
     { id: string }[]
-  >`SELECT id FROM inventory.managed WHERE zone='default' AND ip=${m.ip}::inet AND id<>${id}`
+  >`SELECT id FROM inventory.managed WHERE zone=${zone} AND ip=${m.ip}::inet AND id<>${id}`
   ensure(!taken || ending, 'Management IP already in use in this network zone.')
   const site = members.length ? null : m.site
   if (m.id) {
@@ -152,8 +163,8 @@ async function saveManaged(tx: Tx, m: z.infer<typeof managed>, id: string) {
     ensure(updated, stale)
   } else {
     ensure(!ending, 'Create a device before decommissioning it.')
-    await tx.$executeRaw`INSERT INTO inventory.managed(id,name,kind,ip,site_id,platform,status)
- VALUES(${id},${m.name},${m.kind},${m.ip}::inet,${site},${m.platform},${m.status})`
+    await tx.$executeRaw`INSERT INTO inventory.managed(id,name,kind,zone,ip,site_id,platform,status)
+ VALUES(${id},${m.name},${m.kind},${zone},${m.ip}::inet,${site},${m.platform},${m.status})`
   }
   const list = JSON.stringify(members)
   await tx.$executeRaw`UPDATE inventory.assignment a SET ended=now() WHERE managed=${id} AND ended IS NULL

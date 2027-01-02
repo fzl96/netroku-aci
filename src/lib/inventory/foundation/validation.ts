@@ -48,6 +48,7 @@ const model = z.object({
 export const managed = z.object({
   ...key,
   entity: z.literal('managed'),
+  zone: required.optional(),
   name: required,
   kind: z.enum(['Standalone', 'Stack']),
   ip: z.union([z.ipv4(), z.ipv6(), z.null()]),
@@ -59,7 +60,9 @@ export const managed = z.object({
 
 // Only an explicit existing-asset reference may carry an ID during registration.
 const newAsset = asset.omit({ entity: true, id: true, updated: true }).strict()
-const identity = managed.pick({ name: true, ip: true, platform: true, status: true }).strict()
+const identity = managed
+  .pick({ zone: true, name: true, ip: true, platform: true, status: true })
+  .strict()
 const hardware = z.union([required, newAsset])
 export const registration = z.discriminatedUnion('mode', [
   z.strictObject({

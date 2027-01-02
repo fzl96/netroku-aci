@@ -1,3 +1,4 @@
+import { dispatch } from '@/lib/inventory/collection/bridge'
 import { randomUUID } from 'node:crypto'
 import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
@@ -30,6 +31,7 @@ function nextRun(now: Date, minutes: number) {
 }
 
 export async function readCollectionStatus(): Promise<CollectionStatus> {
+  const { excluded } = await dispatch(prisma, true)
   const [settings, managedDevices] = await Promise.all([
     prisma.legacyCollectionSettings.findUniqueOrThrow({
       where: SETTINGS,
@@ -41,7 +43,9 @@ export async function readCollectionStatus(): Promise<CollectionStatus> {
         arpFileCount: true,
       },
     }),
-    prisma.legacyCollectionDevice.count({ where: { enabled: true } }),
+    prisma.legacyCollectionDevice.count({
+      where: { enabled: true, deviceId: { notIn: excluded } },
+    }),
   ])
   const lastRun = runResultSchema
     .extend({ finishedAt: z.iso.datetime() })
@@ -107,6 +111,13 @@ export async function saveDevices(devices: ReturnType<typeof parseDeviceCsv>) {
           update: {},
           select: { id: true },
         })
+        const [bound] = await tx.$queryRaw<
+          { ref: string }[]
+        >`SELECT ref FROM collection.enrollment WHERE ref=${device.id} AND service='legacy'`
+        if (bound)
+          throw new CollectionInputError(
+            'Manage this target through Inventory collection settings.',
+          )
         await tx.legacyCollectionDevice.upsert({
           where: { deviceId: device.id },
           create: { deviceId: device.id, ...collection },
@@ -133,6 +144,13 @@ export async function saveArp({ lookup, preview }: ReturnType<typeof parseArpFil
 export async function setDeviceCollection(deviceId: string, enabled: boolean) {
   await prisma.$transaction(async (tx) => {
     await lockSchedule(tx)
+    const [bound] = await tx.$queryRaw<
+      { ref: string }[]
+    >`SELECT ref FROM collection.enrollment WHERE ref=${deviceId} AND service='legacy'`
+    if (bound)
+      throw new CollectionInputError(
+        'Pause or resume this target in Inventory collection settings.',
+      )
     const result = await tx.legacyCollectionDevice.updateMany({
       where: { deviceId },
       data: { enabled },
@@ -166,7 +184,10 @@ export async function requestCollection() {
     const settings = await lockSchedule(tx)
     const now = new Date()
     if (settings.requestedAt || (settings.leaseUntil && settings.leaseUntil > now)) return
-    const eligible = await tx.legacyCollectionDevice.count({ where: { enabled: true } })
+    const { excluded } = await dispatch(tx, true)
+    const eligible = await tx.legacyCollectionDevice.count({
+      where: { enabled: true, deviceId: { notIn: excluded } },
+    })
     if (!eligible)
       throw new CollectionInputError('Import or resume a device before running collection.')
     await tx.legacyCollectionSettings.update({ where: SETTINGS, data: { requestedAt: now } })
@@ -201,8 +222,9 @@ export async function claimCollection() {
     const scheduleDue = settings.enabled && settings.nextRunAt && settings.nextRunAt <= now
     if (!settings.requestedAt && !scheduleDue) return null
 
+    const { excluded } = await dispatch(tx, true)
     const devices = await tx.legacyCollectionDevice.findMany({
-      where: { enabled: true },
+      where: { enabled: true, deviceId: { notIn: excluded } },
       select: {
         managementIp: true,
         deviceType: true,
@@ -213,6 +235,16 @@ export async function claimCollection() {
       },
       orderBy: { deviceId: 'asc' },
     })
+    if (!devices.length) {
+      await tx.legacyCollectionSettings.update({
+        where: SETTINGS,
+        data: {
+          requestedAt: null,
+          nextRunAt: settings.enabled ? nextRun(now, settings.intervalMinutes) : null,
+        },
+      })
+      return null
+    }
     const { arpLookup } = await tx.legacyCollectionSettings.findUniqueOrThrow({
       where: SETTINGS,
       select: { arpLookup: true },

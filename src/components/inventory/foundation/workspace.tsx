@@ -93,7 +93,7 @@ function History({ changes, data }: { changes: NonNullable<Props['changes']>; da
               <tr key={i}>
                 <td>{p.name}</td>
                 <td>{p.ip ?? '—'}</td>
-                <td>{p.zone}</td>
+                <td>{data.zones.find((z) => z.id === p.zone)?.name ?? p.zone}</td>
                 <td>{time(p.started)}</td>
                 <td>{p.ended ? time(p.ended) : 'Current'}</td>
               </tr>
@@ -402,7 +402,7 @@ function directory(data: Registry, entity: Entity) {
           Site: sites.get(r.site ?? '') ?? 'Unknown',
           Status: nice(r.status),
           Hardware: r.members.length ? String(r.members.length) : 'Unmapped',
-          Zone: r.zone,
+          Zone: data.zones.find((z) => z.id === r.zone)?.name ?? r.zone,
         },
         tags: [r.kind, r.status, !r.members.length ? 'Unmapped' : '', r.site ?? ''],
       }

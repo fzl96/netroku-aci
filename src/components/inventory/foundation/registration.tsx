@@ -202,8 +202,18 @@ export function RegistrationFields({
               )}
             </label>
             <label className="grid gap-1 text-xs">
-              Management IP · Default zone
+              Management IP
               <input className={INPUT_CLS} name="ip" />
+            </label>
+            <label className="grid gap-1 text-xs">
+              Network zone
+              <select name="zone" defaultValue="default" className={SELECT_CLS}>
+                {data.zones.map((z) => (
+                  <option key={z.id} value={z.id}>
+                    {z.name}
+                  </option>
+                ))}
+              </select>
             </label>
             <label className="grid gap-1 text-xs">
               Platform

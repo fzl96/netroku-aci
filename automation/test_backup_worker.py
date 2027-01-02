@@ -47,6 +47,15 @@ def test_cli_preserves_sections_and_unsupported_commands():
     assert json.loads(collect(DEVICE, PLAN, connect))["unreachable"]
 
 
+def test_inventory_schedules_require_fresh_approval(tmp_path):
+    q = Queue(tmp_path, bytes(32))
+    managed = dict(PLAN, id="inventory-policy")
+    assert q.update_schedules([PLAN, managed]) == [PLAN, managed]
+    assert q.cache() == [PLAN]
+    assert q.update_schedules([]) == []
+    assert q.cache() == []
+
+
 def test_manual_and_scheduled_occurrences():
     assert list(due(PLAN, NOW)) == ["run"]
     plan = dict(PLAN, manual=None, enabled=True)

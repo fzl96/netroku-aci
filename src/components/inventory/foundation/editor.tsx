@@ -173,7 +173,11 @@ export function Editor({
           fields.get('mode') === 'spare' ? 'Spare equipment registered' : 'Device registered',
         )
         close()
-        router.push(res.href)
+        router.push(
+          fields.has('setupCollection') && res.href.startsWith('/inventory/managed/')
+            ? '/inventory/collection?device=' + encodeURIComponent(res.href.split('/').pop()!)
+            : res.href,
+        )
         return
       }
       toast.success(res.count === 1 ? 'Record saved' : res.count + ' records saved')
@@ -220,7 +224,13 @@ export function Editor({
         >
           {children}
           {entity === 'register' ? (
-            <RegistrationFields data={data} initialMode={initialMode} />
+            <>
+              <RegistrationFields data={data} initialMode={initialMode} />
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" name="setupCollection" /> Set up collection next for a
+                managed device
+              </label>
+            </>
           ) : (
             <div className="grid items-end gap-4 sm:grid-cols-2">
               {entity === 'assets' && (
@@ -308,7 +318,24 @@ export function Editor({
                       {options(['Standalone', 'Stack'])}
                     </select>
                   </label>
-                  {field('ip', 'Management IP · Default zone')}
+                  {field('ip', 'Management IP')}
+                  {!id ? (
+                    <label className="grid gap-1 text-xs">
+                      Network zone
+                      <select name="zone" defaultValue="default" className={SELECT_CLS}>
+                        {data.zones.map((z) => (
+                          <option key={z.id} value={z.id}>
+                            {z.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ) : (
+                    <p className="text-xs text-subtle">
+                      Zone · {data.zones.find((z) => z.id === values.zone)?.name}. Move via
+                      Collection.
+                    </p>
+                  )}
                   {field('platform', 'Platform')}
                   {statuses}
                   {!members.length ? (

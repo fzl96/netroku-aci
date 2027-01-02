@@ -19,7 +19,7 @@ const columns: Record<Entity, string[]> = {
     'position',
     'notes',
   ],
-  managed: ['name', 'kind', 'ip', 'platform', 'status', 'site'],
+  managed: ['name', 'kind', 'ip', 'platform', 'status', 'site', 'zone'],
   sites: ['name', 'classification', 'code', 'region', 'city', 'address', 'latitude', 'longitude'],
   catalog: ['vendor', 'model', 'kind', 'family', 'aliases', 'height', 'stackable'],
 }
@@ -35,6 +35,7 @@ export function csv(entity: Entity, records: Record<string, unknown>[], data: Re
         keys.map((key) => {
           const v = row[key]
           if (key === 'site') return sites.get(String(v)) ?? ''
+          if (key === 'zone') return data.zones.find((z) => z.id === v)?.name ?? ''
           if (key === 'rack') return racks.get(String(v)) ?? ''
           return Array.isArray(v) ? v.join(', ') : v
         }),
@@ -58,7 +59,7 @@ export function parseRegistration(entity: Entity, contents: string, data: Regist
   if (unknown) throw Error('Unknown column ' + unknown + '. Download a template first.')
   const serials = new Set(data.assets.flatMap((a) => (a.serial ? [a.serial.toLowerCase()] : [])))
   const tags = new Set(data.assets.flatMap((a) => (a.tag ? [a.tag.toLowerCase()] : [])))
-  const ips = new Set(data.managed.map((m) => m.ip))
+  const ips = new Set(data.managed.map((m) => [m.zone ?? 'default', m.ip].join('/')))
   const rows = parsed.data.map((fields, i) => {
     const row: Record<string, unknown> = { ...fields, entity }
     const invalid = (msg: string) => {
@@ -104,6 +105,13 @@ export function parseRegistration(entity: Entity, contents: string, data: Regist
         row.kind = fields.kind || 'Standalone'
         row.status = fields.status || 'PLANNED'
         row.ip = fields.ip || null
+        if (fields.zone) {
+          const matches = data.zones.filter(
+            (z) => z.name.toLowerCase() === fields.zone.toLowerCase(),
+          )
+          if (matches.length !== 1) invalid('Choose an existing network zone.')
+          row.zone = matches[0].id
+        } else delete row.zone
         row.members = []
       }
     }
@@ -126,8 +134,9 @@ export function parseRegistration(entity: Entity, contents: string, data: Regist
       }
     }
     if (entity === 'managed' && fields.ip) {
-      if (ips.has(fields.ip)) invalid('Management IP already in use.')
-      ips.add(fields.ip)
+      const address = [row.zone ?? 'default', fields.ip].join('/')
+      if (ips.has(address)) invalid('Management IP already in use.')
+      ips.add(address)
     }
     return row
   })

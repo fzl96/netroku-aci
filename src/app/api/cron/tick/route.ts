@@ -1,3 +1,6 @@
+import { revalidateTag } from 'next/cache'
+import { invalidateInventoryReads } from '@/lib/inventory/mutation'
+import { autoEnroll } from '@/lib/inventory/collection/mutation'
 import { drainInventoryJobs } from '@/lib/inventory/sources/worker'
 import { recordAudit } from '@/lib/audit'
 import { decrypt } from '@/lib/crypto'
@@ -27,6 +30,16 @@ export async function POST(request: Request) {
     inventory = { error: 'Inventory worker failed; inspect server logs.' }
   }
 
+  let enrolled: number | null = null
+  try {
+    enrolled = await autoEnroll()
+    if (enrolled) {
+      invalidateInventoryReads()
+      revalidateTag('legacy-devices:all', { expire: 0 })
+    }
+  } catch {
+    console.error('[tick] Collection enrollment failed')
+  }
   const results: Array<{ apicHostId: string; host: string; status: string }> = []
 
   for (let i = 0; i < MAX_PER_TICK; i += 1) {
@@ -82,7 +95,7 @@ export async function POST(request: Request) {
     results.push({ apicHostId: claimed.apicHostId, host: claimed.hostName, status })
   }
 
-  return Response.json({ ran: results.length, results, inventory })
+  return Response.json({ ran: results.length, results, inventory, enrolled })
 }
 
 // Note: HostResult also has a host-level `error` string, which is intentionally not

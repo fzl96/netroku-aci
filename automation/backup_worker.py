@@ -167,6 +167,12 @@ class Queue:
     def open(self, name, data):
         return self.cipher.decrypt(data[:12], data[12:], name.encode())
 
+    def update_schedules(self, schedules):
+        # Inventory approvals and maintenance are checked on every successful poll.
+        # Independent schedules keep their original offline behavior.
+        self.cache([s for s in schedules if not s["id"].startswith("inventory-")])
+        return schedules
+
     def cache(self, plan=None):
         if plan is not None:
             raw = encode(plan)
@@ -375,18 +381,19 @@ def main():
     delay = 5
     last_poll = None
     while True:
+        schedules = None
         try:
             plans = send("GET", "/plan")
             if plans["schema"] != 1:
                 raise ValueError("Unsupported plan version")
-            queue.cache(plans["schedules"])
+            schedules = queue.update_schedules(plans["schedules"])
         except requests.HTTPError as error:
             if error.response.status_code in (401, 403):
                 raise
         except requests.RequestException:
             pass
         now = datetime.now(UTC)
-        queue.enqueue(queue.cache(), now, last_poll)
+        queue.enqueue(schedules if schedules is not None else queue.cache(), now, last_poll)
         last_poll = now
         try:
             queue.deliver(send)

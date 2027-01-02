@@ -8,6 +8,7 @@ import {
   type Section,
 } from '@/lib/inventory/foundation/fields'
 import { history, readiness, registry } from '@/lib/inventory/foundation/registry'
+import { ServiceSummary } from '@/components/inventory/collection/summary'
 import { SourcePanel } from '@/components/inventory/discovered/source-panel'
 import { Workspace } from '@/components/inventory/foundation/workspace'
 
@@ -57,7 +58,13 @@ export default async function Page({
     <Workspace
       key={[path, id, q, filter].join('/')}
       {...{ section, view, id, data, admin, plan, changes, q, filter }}
-      sourcePanel={id && section === 'assets' ? <SourcePanel deviceId={id} /> : null}
+      sourcePanel={
+        id && section === 'assets' ? (
+          <SourcePanel deviceId={id} />
+        ) : id && section === 'managed' ? (
+          <ServiceSummary id={id} />
+        ) : null
+      }
       user={actor.id}
     />
   )

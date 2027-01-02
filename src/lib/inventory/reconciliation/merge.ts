@@ -31,6 +31,15 @@ export async function previewMerge(tx: Tx, pair: Pair) {
  EXISTS(SELECT FROM inventory.replacement WHERE state='Approved' AND
  CASE WHEN ${physical} THEN outgoing=ANY(${[old, keep]}) OR incoming=ANY(${[old, keep]}) ELSE managed=ANY(${[old, keep]}) END) pending`
   const blockers: string[] = []
+  if (!physical) {
+    const [used] = await tx.$queryRaw<
+      { used: boolean }[]
+    >`SELECT EXISTS(SELECT FROM collection.enrollment WHERE managed=${old} UNION ALL SELECT FROM collection.policy WHERE managed=${old} UNION ALL SELECT FROM collection.preference WHERE managed=${old} UNION ALL SELECT FROM collection.fleet WHERE ${old}=ANY(members) UNION ALL SELECT FROM collection.maintenance WHERE managed=${old} AND ends>now()) used`
+    if (used.used)
+      blockers.push(
+        'Keep the device with collection settings or remove those settings before merging.',
+      )
+  }
   if (refs.pending) blockers.push('Resolve pending replacements first.')
   if (left.site && right.site && left.site !== right.site)
     blockers.push('Resolve the different sites first.')

@@ -57,3 +57,24 @@ Under **Merges & Replacements**, choose the duplicate and the survivor. Preview 
 For different hardware, choose the current managed device and member, a compatible unracked spare with a unique serial, an installation window and an explicit outgoing status. Enter the window in the browser's local time. Approving reserves the spare. A fresh in-window observation of the authorized serial from the primary standalone Legacy source can complete the change. Otherwise confirm the observed member and serial manually. Stack replacements always need that confirmation. Cancel expired approvals to release reserved spares.
 
 Completion moves the slot, rack placement and applicable live links. Verify the outgoing equipment's actual storage location and update its asset record. Earlier captures retain their hardware attribution. Interface error counters start a new comparison period. Unresolved identities and archive imports do not supply current compliance configuration.
+
+## Enroll a managed device
+
+Discovery links identify equipment. The **Legacy → Devices** count shows targets eligible for collection. A linked router can therefore appear in Inventory while Legacy shows zero enabled devices.
+
+1. As an administrator, open **Inventory → Collection** or **Manage collection** on a managed device. Check the management IP, site, network zone and lifecycle. Use **Active** for operating devices. A rack is optional.
+2. Under **Credentials**, create an SSH password profile. If a linked live target already has credentials, use **Import login** on its enrollment row. **Import logins** handles up to 500 filtered targets at once. Every imported profile stays restricted to its original device. Importing alone leaves collection unchanged. To consolidate, select a shared profile as the service override, then remove the unused restricted profile.
+3. For a fleet, create a group. Static groups contain selected devices. Dynamic groups require every specified rule to match. You can filter by site, site type, equipment type, platform, network zone and status.
+4. Under **Policies**, choose Legacy, Backups or Diagnostics. Choose a device, group or service default. For Legacy select the driver and mode. For Backups and Diagnostics select the versioned command profile, reference time, time zone and interval. Assign credentials at the device or group level.
+5. Open **Enrollment**. Check the effective policy, login source, worker and any blockers. Approve a single row or use **Approve ready** for up to 2,000 filtered targets across pages. Check the list and enter a reason. Refresh and review again if the plan changed.
+6. Check the enabled count in **Legacy → Devices**. Use **Run now** for a manual run or enable automatic collection there. The global interval and automatic switch remain separate from target enrollment. Check Backup runs at their scheduled times.
+
+An **Existing** target still uses independent settings. Adopting a live backup target for either Backups or Diagnostics takes over **all independent schedules for that target**. Review both services first. Historical archives cannot be enrolled. **Auto-enroll** is optional for enabled group policies. It can activate future eligible members and apply changes to approved settings. Independently configured targets still require explicit approval. Saving a policy resets its automatic enrollment choice.
+
+### Zones and maintenance
+
+The optional managed-device CSV column `zone` takes a zone name. It defaults to **Default**. An address can occur once per zone. Under **Zones & workers**, preview a move to see how the destination affects policies, credentials and worker coverage. Adopt independently configured targets before moving. Address mismatches need review. Current workers serve Default and use SSH passwords, including for APIC snapshot downloads. You can register additional workers and store keys, enable secrets and API logins in preparation for Phase 4. The current workers cannot use those profiles.
+
+Use **Maintenance** to suspend selected services for a device or group. The browser interprets the start and end in your local time zone. Windows end automatically. A device in the Maintenance lifecycle also pauses collection unless its service policy explicitly permits continuation. Scheduled windows take precedence. Work already queued or claimed can finish.
+
+Use **Pause** for an indefinite hold and **Resume** to check eligibility again. To hand a target back, disable automatic enrollment on its policy, pause it and choose **Release**. Disable original independent backup schedules before releasing the final service. Release keeps the link and history. Review the independent credentials and schedule before restarting. Legacy stays paused. Use **Discovered Devices → Collection links** to unlink evidence separately.

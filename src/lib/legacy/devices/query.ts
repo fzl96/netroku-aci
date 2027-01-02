@@ -3,6 +3,7 @@ import 'server-only'
 import type { Prisma } from '@prisma/client'
 import { unstable_cache } from 'next/cache'
 import { AuthenticationRequiredError, requireSession } from '@/lib/auth'
+import { dispatch } from '@/lib/inventory/collection/bridge'
 import { prisma } from '@/lib/prisma'
 import { serializeLegacyDate } from '@/lib/legacy/serialize'
 import type { LegacyPageSize } from '@/lib/legacy/query'
@@ -37,6 +38,7 @@ type StoredLegacyDevice = Prisma.LegacyDeviceGetPayload<{ select: typeof DEVICE_
 
 export type LegacyDeviceRow = {
   managed?: string
+  enrolled?: boolean
   id: string
   site: string
   hostname: string
@@ -263,9 +265,26 @@ export async function getLegacyDeviceResults(
   const owners = await readDeviceData(
     () =>
       prisma.$queryRaw<
-        { ref: string; managed: string }[]
-      >`SELECT ref,managed FROM inventory.relationship WHERE kind='LEGACY' AND ref=ANY(${results.rows.map((row) => row.id)}::text[])`,
+        { ref: string; managed: string; enrolled: boolean }[]
+      >`SELECT r.ref,r.managed,EXISTS(SELECT FROM collection.enrollment e WHERE e.ref=r.ref AND e.service='legacy') enrolled FROM inventory.relationship r WHERE kind='LEGACY' AND ref=ANY(${results.rows.map((row) => row.id)}::text[])`,
   )
-  const byId = new Map(owners.map((o) => [o.ref, o.managed]))
-  return { ...results, rows: results.rows.map((row) => ({ ...row, managed: byId.get(row.id) })) }
+  const byId = new Map(owners.map((o) => [o.ref, o]))
+  const excluded = new Set(
+    owners.length ? (await readDeviceData(() => dispatch(prisma, true))).excluded : [],
+  )
+  return {
+    ...results,
+    rows: results.rows.map((row) => {
+      const owner = byId.get(row.id)
+      return {
+        ...row,
+        managed: owner?.managed,
+        enrolled: owner?.enrolled,
+        collection:
+          row.collection && excluded.has(row.id)
+            ? { ...row.collection, enabled: false }
+            : row.collection,
+      }
+    }),
+  }
 }

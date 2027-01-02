@@ -19,6 +19,7 @@ export function registrationFromForm(form: FormData) {
   const device = {
     name: get('name'),
     ip: get('ip') || null,
+    ...(get('zone') ? { zone: get('zone') } : {}),
     platform: get('platform'),
     status: get('status'),
   }

@@ -27,3 +27,13 @@ Historical review reads capture metadata and uses a transaction-local snapshot f
 If verification fails, stop approving changes and preserve the activity log. An administrator can unlink a collection link or cancel a pending replacement. Unlinking does not undo completed merges, replacements or historical assignments. Restore the tested snapshot separately and reconcile intervening changes before switching databases if a committed migration needs to be reversed. Keep the matching application and database version together.
 
 Use the disposable database setup above for `bun test tests/integration/inventory-reconciliation.test.ts`. The suite checks administrator access, stale previews, shared operational targets, date-only and timed captures, manual date selection, compliance eligibility, replacement boundaries, merge conflicts and redirects.
+
+## Phase 3 deployment
+
+Rehearse on an isolated restore. Save the current application and worker versions, the database snapshot, encryption keys and worker queue. Apply the additive migration before replacing the application. With Compose, rebuild **migrate**, **app** and **backup-worker**. Keep **scheduler** and **legacy-worker** running with their current configuration. No new environment variables are required. Keep the existing `ENCRYPTION_KEY`, Backup keys and queue key unchanged.
+
+The schema seeds the existing collectors in Default. It leaves current credentials, schedules, target links and capture data in place. Verify independent collection first. Use the [enrollment guide](README.md#enroll-a-managed-device) for one router before approving a group. Verify Legacy's count and a worker claim, then a scheduled backup. Check that a service-specific hold excludes the device from the next applicable plan while the other service continues.
+
+If a cohort needs to revert, turn off automatic enrollment, pause its services and let queued jobs finish. Disable the original backup schedules before releasing the final enrollment. Verify the independent targets and their credentials before restarting collection. For a full application rollback, stop dispatch and workers first. Previous versions cannot enforce Inventory holds. Restore the paired snapshot and versions in isolation, reconcile intervening history and queued work, and resume with one owner per service.
+
+Run `bun test tests/integration/inventory-collection.test.ts` with the disposable local database described above. It exercises real claims and plans using test logins. Run `python -m pytest automation/test_backup_worker.py` in the automation environment to check offline queue behavior.

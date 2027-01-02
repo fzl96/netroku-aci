@@ -96,6 +96,13 @@ async function apply(tx: Tx, c: z.infer<typeof command>['change']) {
   if (c.action === 'unlink') {
     const row = plan.rows.find((r) => r.id === c.id)
     ensure(row?.linked, stale)
+    const [bound] = await tx.$queryRaw<
+      { ref: string }[]
+    >`SELECT ref FROM collection.enrollment WHERE managed=${row.linked} AND ref=${row.ref} AND CASE WHEN service='legacy' THEN 'LEGACY' ELSE 'BACKUP' END=${row.kind}`
+    ensure(
+      !bound,
+      'This link is managed by Inventory collection. Pause and release its enrollment first.',
+    )
     return tx.$executeRaw`DELETE FROM inventory.relationship WHERE kind=${row.kind} AND ref=${row.ref}`
   }
   const selected = new Set(c.ids)

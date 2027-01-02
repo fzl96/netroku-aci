@@ -1,4 +1,5 @@
 'use client'
+import Link from 'next/link'
 import { useState, type ReactNode } from 'react'
 import { Migration } from './migration'
 import { Matching } from './matching'
@@ -86,7 +87,9 @@ export function Admin() {
             const d = devices.find((d) => d.id === key)
             const p = profiles.find((p) => p.id === key)
             const s = schedules.find((s) => s.id === key)
-            const groups = Array.from(new Set(devices.flatMap((d) => d.groups)))
+            const groups = Array.from(
+              new Set([...devices.flatMap((d) => d.groups), ...schedules.map((s) => s.group_name)]),
+            )
             const picker = (title: string, list: { id: string; name: string }[]) => (
               <select
                 aria-label={title}
@@ -105,6 +108,12 @@ export function Admin() {
             if (tab === 'Devices')
               return (
                 <>
+                  <Link
+                    href="/inventory/collection?service=backup"
+                    className="self-center text-sm font-medium text-primary hover:underline"
+                  >
+                    Enroll from Inventory
+                  </Link>
                   {picker(
                     'New device',
                     devices.map((d) => ({ id: d.id, name: d.site + ' / ' + d.name })),
