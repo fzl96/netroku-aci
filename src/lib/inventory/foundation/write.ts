@@ -5,7 +5,7 @@ import { lockInventory } from '../sources/locking'
 import { serialKey } from '../sources/identity'
 import { canPlaceDevice } from '../rack-placement'
 import { readiness, registry, type Tx } from './registry'
-import { type asset, type managed, type record, command } from './validation'
+import { type asset, type managed, type record, type registration, command } from './validation'
 
 export class RegistryError extends Error {}
 function ensure(ok: unknown, message: string): asserts ok {
@@ -94,6 +94,13 @@ async function saveManaged(tx: Tx, m: z.infer<typeof managed>, id: string) {
     'Each asset and member number must be unique.',
   )
   const ids = members.map((r) => r.asset)
+  if (ids.length) {
+    const [assigned] = await tx.$queryRaw<
+      { asset: string }[]
+    >`SELECT asset FROM inventory.assignment
+      WHERE asset=ANY(${ids}::text[]) AND managed<>${id} AND ended IS NULL LIMIT 1`
+    ensure(!assigned, 'Hardware already assigned. Refresh and choose an available asset.')
+  }
   const assets = await tx.device.findMany({
     where: { id: { in: ids } },
     select: { siteId: true, deviceStackId: true },
@@ -182,7 +189,58 @@ async function save(tx: Tx, row: z.infer<typeof record>) {
  VALUES(${id},${m.vendor},${m.model},${m.kind},${m.aliases}::text[],${m.height},${m.family},${m.stackable})`
 }
 
+async function register(tx: Tx, input: z.infer<typeof registration>) {
+  const id = randomUUID()
+  if (input.mode === 'spare') {
+    await saveAsset(tx, { ...input.hardware, entity: 'assets', status: 'SPARE' }, id)
+    return { href: '/inventory/assets/' + id, count: 1 }
+  }
+  const members: z.infer<typeof managed>['members'] = []
+  const slots =
+    input.mode === 'stack'
+      ? input.members
+      : input.mode === 'operational'
+        ? [{ member: 1, hardware: input.hardware }]
+        : []
+  let created = 0
+  for (const { member, hardware } of slots) {
+    if (typeof hardware === 'string') {
+      members.push({ member, asset: hardware })
+      continue
+    }
+    const assetId = randomUUID()
+    const label = input.mode === 'stack' ? input.device.name + ' #' + member : input.device.name
+    try {
+      await saveAsset(tx, { ...hardware, entity: 'assets', name: hardware.name || label }, assetId)
+    } catch (error) {
+      if (input.mode === 'stack' && error instanceof RegistryError)
+        throw new RegistryError('Member ' + member + ' · ' + error.message)
+      throw error
+    }
+    created++
+    members.push({ member, asset: assetId })
+  }
+  await saveManaged(
+    tx,
+    {
+      ...input.device,
+      entity: 'managed',
+      members,
+      kind:
+        input.mode === 'unidentified'
+          ? input.device.kind
+          : input.mode === 'stack'
+            ? 'Stack'
+            : 'Standalone',
+      site: input.mode === 'unidentified' ? input.device.site : null,
+    },
+    id,
+  )
+  return { href: '/inventory/managed/' + id, count: created + 1 }
+}
+
 async function apply(tx: Tx, c: z.infer<typeof command>['change']) {
+  if (c.entity === 'register') return register(tx, c.input)
   if (c.entity === 'adopt') {
     const plan = await readiness(tx, await registry(tx))
     ensure(plan.token === c.token, 'Inventory changed. Review a new preview.')

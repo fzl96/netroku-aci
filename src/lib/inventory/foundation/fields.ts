@@ -38,3 +38,11 @@ export const sections = {
 }
 export type Section = keyof typeof sections
 export type Entity = 'assets' | 'managed' | 'sites' | 'catalog'
+
+export const directories = {
+  stacks: { entity: 'managed', title: 'Stacks', tag: 'Stack' },
+  unmapped: { entity: 'managed', title: 'Unmapped devices', tag: 'Unmapped' },
+  spares: { entity: 'assets', title: 'Spare equipment', tag: 'SPARE' },
+  transceivers: { entity: 'assets', title: 'Transceivers', tag: 'Transceiver' },
+} as const
+export type DirectoryView = keyof typeof directories

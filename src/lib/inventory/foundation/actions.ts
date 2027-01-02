@@ -7,9 +7,12 @@ import { ZodError } from 'zod'
 export async function commitInventory(input: unknown) {
   const actor = await requireAdmin()
   try {
-    const count = await writeRegistry(actor, input)
+    const result = await writeRegistry(actor, input)
     invalidateInventoryReads()
-    return { ok: true as const, count }
+    return {
+      ok: true as const,
+      ...(typeof result === 'number' ? { count: result, href: null } : result),
+    }
   } catch (e) {
     let message = 'Could not save. Check the selected site, assignments and unique fields.'
     if (e instanceof RegistryError) message = e.message

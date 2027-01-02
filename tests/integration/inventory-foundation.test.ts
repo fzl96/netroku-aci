@@ -182,3 +182,86 @@ suite(
   },
   30000,
 )
+
+suite(
+  'Add device creates and assigns hardware in one transaction for all four workflows',
+  async () => {
+    process.env.DATABASE_URL = url!
+    const { prisma } = await import('../../src/lib/prisma')
+    const { writeRegistry } = await import('../../src/lib/inventory/foundation/write')
+    const prefix = randomUUID()
+    const admin = { id: prefix, userName: 'registration', role: 'admin' }
+    const save = (input: unknown) =>
+      writeRegistry(admin, { change: { entity: 'register', input }, ticket: 'REG-1' })
+    const a = await prisma.site.create({ data: { name: prefix + '-north' } })
+    const b = await prisma.site.create({ data: { name: prefix + '-south' } })
+    const ip = '2001:db8:' + prefix.slice(0, 4) + ':' + prefix.slice(4, 8) + '::a'
+    const device = { name: prefix, ip, status: 'ACTIVE' }
+    const physical = { kind: 'Switch', vendor: 'Cisco', height: 1, site: a.id }
+    const hardware = { ...physical, status: 'ACTIVE', serial: prefix }
+    const result = await save({ mode: 'operational', device, hardware })
+    let data = await registry(prisma)
+    const managed = data.managed.find((m) => m.name === prefix)!
+    const equipment = data.assets.find((item) => item.serial === prefix)!
+    expect(result).toEqual({ count: 2, href: '/inventory/managed/' + managed.id })
+    expect(managed.members).toEqual([{ member: 1, asset: equipment.id }])
+    expect(managed.site).toBe(a.id)
+    expect(equipment.managed).toBe(managed.id)
+    expect(equipment.name).toBe(prefix)
+    const events = (await history(prisma, 'managed', managed.id)).events
+    expect(events).toHaveLength(2)
+    expect(events.every((e) => e.source === 'register' && e.ticket === 'REG-1')).toBe(true)
+    await expect(
+      save({ mode: 'operational', device, hardware: { ...hardware, serial: prefix + '-orphan' } }),
+    ).rejects.toThrow('Management IP')
+    expect(
+      await prisma.device.findUnique({ where: { serialNumber: prefix + '-orphan' } }),
+    ).toBeNull()
+    await expect(
+      save({ mode: 'operational', device: { ...device, ip: null }, hardware: equipment.id }),
+    ).rejects.toThrow('already assigned')
+    await expect(
+      save({ mode: 'operational', device, hardware: { ...hardware, id: equipment.id } }),
+    ).rejects.toThrow()
+    const spare = await save({ mode: 'spare', hardware: { ...physical, name: prefix + '-spare' } })
+    const pending = {
+      ...device,
+      name: prefix + '-pending',
+      ip: null,
+      site: b.id,
+      kind: 'Standalone',
+    }
+    await save({ mode: 'unidentified', device: pending })
+    data = await registry(prisma)
+    const spareAsset = data.assets.find((r) => r.name === prefix + '-spare')!
+    expect(spare).toEqual({ count: 1, href: '/inventory/assets/' + spareAsset.id })
+    expect(spareAsset).toMatchObject({ managed: null, status: 'SPARE', serial: null })
+    expect(data.managed.find((m) => m.name === pending.name)).toMatchObject({
+      members: [],
+      site: b.id,
+    })
+    expect(data.assets.some((r) => r.name === pending.name)).toBe(false)
+    const stack = { ...device, ip: null, name: prefix + '-stack' }
+    const newMember = { ...hardware, serial: prefix + '-new' }
+    const submit = (members: unknown[]) => save({ mode: 'stack', device: stack, members })
+    const existing = { member: 2, hardware: spareAsset.id }
+    const fresh = { member: 4, hardware: newMember }
+    await expect(submit([existing])).rejects.toThrow()
+    await expect(submit([fresh, { member: 5, hardware: newMember }])).rejects.toThrow('Member 5')
+    await expect(submit([fresh, { ...existing, member: 4 }])).rejects.toThrow('unique')
+    await expect(
+      submit([existing, { member: 4, hardware: { ...newMember, site: b.id } }]),
+    ).rejects.toThrow('share one site')
+    expect(await prisma.device.count({ where: { serialNumber: newMember.serial } })).toBe(0)
+    expect((await registry(prisma)).managed.some((m) => m.name === stack.name)).toBe(false)
+    await submit([fresh, existing])
+    data = await registry(prisma)
+    const unit = data.assets.find((r) => r.serial === newMember.serial)!
+    expect(data.managed.find((m) => m.name === stack.name)?.members).toEqual([
+      { member: 2, asset: spareAsset.id },
+      { member: 4, asset: unit.id },
+    ])
+    expect(unit.name).toBe(stack.name + ' #4')
+  },
+  30000,
+)

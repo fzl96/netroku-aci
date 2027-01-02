@@ -1,7 +1,12 @@
 import { notFound } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
 import { authorizeInventoryRead } from '@/lib/inventory/authorize'
-import { sections, type Section } from '@/lib/inventory/foundation/fields'
+import {
+  sections,
+  directories,
+  type DirectoryView,
+  type Section,
+} from '@/lib/inventory/foundation/fields'
 import { history, readiness, registry } from '@/lib/inventory/foundation/registry'
 import { Workspace } from '@/components/inventory/foundation/workspace'
 
@@ -15,7 +20,9 @@ export default async function Page({
 }) {
   const actor = await authorizeInventoryRead()
   const { registry: parts = [] } = await params
-  const section = (parts[0] ?? 'overview') as Section
+  const path = parts[0] ?? 'overview'
+  const view = Object.hasOwn(directories, path) ? (path as DirectoryView) : undefined
+  const section = view ? directories[view].entity : (path as Section)
   const id = parts[1]
   const admin = actor.role === 'admin'
   if (!Object.hasOwn(sections, section) || parts.length > 2 || (section === 'migration' && !admin))
@@ -23,7 +30,8 @@ export default async function Page({
   const data = await registry(prisma)
   if (
     id &&
-    (section === 'overview' ||
+    (view ||
+      section === 'overview' ||
       section === 'activity' ||
       section === 'migration' ||
       !data[section].some((a) => a.id === id))
@@ -40,8 +48,8 @@ export default async function Page({
   const filter = typeof search.filter === 'string' ? search.filter : ''
   return (
     <Workspace
-      key={[section, id, q, filter].join('/')}
-      {...{ section, id, data, admin, plan, changes, q, filter }}
+      key={[path, id, q, filter].join('/')}
+      {...{ section, view, id, data, admin, plan, changes, q, filter }}
       user={actor.id}
     />
   )

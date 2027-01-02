@@ -4,7 +4,13 @@ import Link from 'next/link'
 import { IconArrowRight, IconPlus, IconDownload, IconUpload } from '@tabler/icons-react'
 import { Button } from '@/components/ui/button'
 import { INPUT_CLS, SELECT_CLS, DENSE_TABLE_HEAD_CLS, TABLE_SCROLL_CLS } from '@/lib/ui-classes'
-import { sections, type Section, type Entity } from '@/lib/inventory/foundation/fields'
+import {
+  sections,
+  directories,
+  type DirectoryView,
+  type Section,
+  type Entity,
+} from '@/lib/inventory/foundation/fields'
 import type { history, readiness, Registry } from '@/lib/inventory/foundation/registry'
 import { csv, parseRegistration } from '@/lib/inventory/foundation/csv'
 import { toast } from 'sonner'
@@ -12,6 +18,7 @@ import { Editor } from './editor'
 
 type Props = {
   section: Section
+  view?: DirectoryView
   data: Registry
   id?: string
   admin: boolean
@@ -172,7 +179,7 @@ function Overview({ data, changes, admin }: Props) {
   }
   const ordered = [...sites].sort((a, b) => (totals.get(b.id) ?? 0) - (totals.get(a.id) ?? 0))
   const issues: [string, number, string][] = [
-    ['Unmapped devices', active.filter((m) => !m.members.length).length, 'managed?filter=Unmapped'],
+    ['Unmapped devices', active.filter((m) => !m.members.length).length, 'unmapped'],
     ['Unknown location', assets.filter((a) => !a.site).length, 'assets?filter=Unknown+site'],
     ['Unverified serial', assets.filter((a) => !a.serial).length, 'assets?filter=Unverified'],
     ['Model missing', assets.filter((a) => !a.model).length, 'assets?filter=Missing+model'],
@@ -184,7 +191,7 @@ function Overview({ data, changes, admin }: Props) {
           [
             ['Physical assets', assets.length, 'assets'],
             ['Managed devices', active.length, 'managed'],
-            ['Spares', counts.get('SPARE') ?? 0, 'assets?filter=SPARE'],
+            ['Spares', counts.get('SPARE') ?? 0, 'spares'],
             ['Sites', sites.length, 'sites'],
           ] as const
         ).map(([title, n, to]) => (
@@ -439,6 +446,7 @@ function Directory({
   admin,
   user,
   entity,
+  view,
   q,
   filter,
 }: {
@@ -446,11 +454,13 @@ function Directory({
   admin: boolean
   user: string
   entity: Entity
+  view?: DirectoryView
   q: string
   filter: string
 }) {
   const items = data[entity]
-  const rows = directory(data, entity)
+  const scope = view && directories[view]
+  const rows = directory(data, entity).filter((row) => !scope || row.tags.includes(scope.tag))
   const input = useRef<HTMLInputElement>(null)
   const [query, search] = useState(q)
   const filterIsSite = data.sites.some((s) => s.id === filter)
@@ -461,7 +471,7 @@ function Directory({
   const [selected, select] = useState<string[]>([])
   const [action, open] = useState<Entity | 'type' | 'move' | 'import' | null>(null)
   const [batch, prepare] = useState<Record<string, unknown>[]>([])
-  const key = 'inventory.views.' + user + '.' + entity
+  const key = 'inventory.views.' + user + '.' + (view ?? entity)
   const [views, saveViews] = useState<
     Record<string, { query: string; tag: string; locationFilter?: string; hidden: string[] }>
   >({})
@@ -524,7 +534,7 @@ function Directory({
           >
             <option value="">{entity === 'managed' ? 'Current devices' : 'All records'}</option>
             {[...new Set([...filters, tag])]
-              .filter((f) => f && !siteNames.has(f))
+              .filter((f) => f && !siteNames.has(f) && f !== scope?.tag)
               .map((f) => (
                 <option key={f} value={f}>
                   {siteNames.get(f) ?? (f.includes('_') ? nice(f) : f)}
@@ -615,10 +625,12 @@ function Directory({
                 Add site type
               </Button>
             )}
-            <Button className="ml-auto" onClick={() => open(entity)}>
-              <IconPlus />
-              Add {labels[entity]}
-            </Button>
+            {entity !== 'managed' && view !== 'spares' && (
+              <Button className="ml-auto" onClick={() => open(entity)}>
+                <IconPlus />
+                Add {view === 'transceivers' ? 'transceiver' : labels[entity]}
+              </Button>
+            )}
           </>
         )}
       </div>
@@ -770,6 +782,7 @@ function Directory({
           data={data}
           ids={selected}
           entity={action}
+          defaultKind={view === 'transceivers' ? 'Transceiver' : undefined}
           rows={batch}
           close={() => {
             open(null)
@@ -936,21 +949,42 @@ function Detail({
   )
 }
 export function Workspace(props: Props) {
-  const { section, id, data, changes, admin, plan } = props
+  const { section, view, id, data, changes, admin, plan } = props
+  const [register, setRegister] = useState(false)
+  const canRegister =
+    admin &&
+    !id &&
+    (section === 'overview' ||
+      section === 'managed' ||
+      (section === 'assets' && view !== 'transceivers'))
+  const mode =
+    view === 'stacks'
+      ? 'stack'
+      : view === 'unmapped'
+        ? 'unidentified'
+        : view === 'spares'
+          ? 'spare'
+          : 'operational'
   return (
     <div className="min-w-0 text-sm">
       <header className="flex h-16 items-center justify-between border-b px-4 md:px-8">
         <h1 className="font-serif text-[18px] font-semibold">
-          {section === 'overview' ? 'Inventory overview' : sections[section]}
+          {view
+            ? directories[view].title
+            : section === 'overview'
+              ? 'Inventory overview'
+              : sections[section]}
         </h1>
-        {section === 'overview' && admin && (
-          <Button asChild>
-            <Link href="/inventory/assets">
-              Manage assets <IconArrowRight />
-            </Link>
+        {canRegister && (
+          <Button onClick={() => setRegister(true)}>
+            <IconPlus />
+            {mode === 'spare' ? 'Add spare' : mode === 'stack' ? 'Add stack' : 'Add device'}
           </Button>
         )}
       </header>
+      {canRegister && register && (
+        <Editor entity="register" data={data} initialMode={mode} close={() => setRegister(false)} />
+      )}
       <div className="space-y-5 px-4 py-5 md:px-8">
         {section === 'overview' ? (
           <Overview {...props} />

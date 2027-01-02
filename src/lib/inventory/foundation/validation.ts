@@ -56,6 +56,36 @@ export const managed = z.object({
   status: z.enum(operational),
   members: z.array(z.object({ asset: required, member: z.int().min(1).max(32) })).max(32),
 })
+
+// Only an explicit existing-asset reference may carry an ID during registration.
+const newAsset = asset.omit({ entity: true, id: true, updated: true }).strict()
+const identity = managed.pick({ name: true, ip: true, platform: true, status: true }).strict()
+const hardware = z.union([required, newAsset])
+export const registration = z.discriminatedUnion('mode', [
+  z.strictObject({
+    mode: z.literal('operational'),
+    device: identity,
+    hardware,
+  }),
+  z.strictObject({
+    mode: z.literal('spare'),
+    hardware: newAsset.omit({ status: true }),
+  }),
+  z.strictObject({
+    mode: z.literal('unidentified'),
+    device: identity.extend({ site: optional, kind: managed.shape.kind }),
+  }),
+  z.strictObject({
+    mode: z.literal('stack'),
+    device: identity,
+    members: z
+      .array(z.strictObject({ member: z.int().min(1).max(32), hardware }))
+      .min(2)
+      .max(32),
+  }),
+])
+export type RegistrationMode = z.infer<typeof registration>['mode']
+
 export const record = z.discriminatedUnion('entity', [
   asset,
   managed,
@@ -73,10 +103,11 @@ const bulk = z.object({
 export const command = z.object({
   reason: z.string().trim().max(512).default(''),
   ticket: text.default(''),
-  change: z.union([
+  change: z.discriminatedUnion('entity', [
     z.object({ entity: z.literal('adopt'), token: required }),
     bulk,
-    record,
+    ...record.options,
+    z.object({ entity: z.literal('register'), input: registration }),
     z.object({ entity: z.literal('import'), rows: z.array(record).min(1).max(2000) }),
   ]),
 })

@@ -308,8 +308,29 @@ export const INVENTORY_NAV: NavSection[] = [
     group: '',
     items: [
       { href: '/inventory', label: 'Overview', icon: <IconLayoutDashboard size={15} /> },
-      { href: '/inventory/managed', label: 'Managed Devices', icon: <IconRouter size={15} /> },
-      { href: '/inventory/assets', label: 'Physical Assets', icon: <IconServer size={15} /> },
+      {
+        label: 'Devices',
+        icon: <IconRouter size={15} />,
+        children: [
+          { href: '/inventory/managed', label: 'All Devices' },
+          { href: '/inventory/stacks', label: 'Stacks' },
+          { href: '/inventory/unmapped', label: 'Unmapped Devices' },
+        ],
+      },
+      {
+        label: 'Assets',
+        icon: <IconServer size={15} />,
+        children: [
+          { href: '/inventory/assets', label: 'All Assets' },
+          { href: '/inventory/spares', label: 'Spare Equipment' },
+          { href: '/inventory/transceivers', label: 'Transceivers' },
+        ],
+      },
+    ],
+  },
+  {
+    group: 'Locations',
+    items: [
       { href: '/inventory/sites', label: 'Sites', icon: <IconTopologyStar3 size={15} /> },
       { href: '/inventory/racks', label: 'Racks', icon: <IconServer2 size={15} /> },
     ],
